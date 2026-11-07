@@ -6,6 +6,7 @@ import 'package:cuacfm/translations/localizations.dart';
 import 'package:cuacfm/translations/localizations_delegate.dart';
 import 'package:cuacfm/ui/home/home_view.dart';
 import 'package:cuacfm/ui/onboarding/onboarding_view.dart';
+import 'package:cuacfm/utils/notification_subscription_contract.dart';
 import 'package:cuacfm/utils/radiocom_colors.dart';
 import 'package:cuacfm/utils/safe_map.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -80,6 +81,12 @@ void main() async {
 
   // Notificación cando a app estaba en segundo plano
   FirebaseMessaging.onMessageOpenedApp.listen(_handleNotificationTap);
+
+  final notificationSubscription =
+      Injector.appInstance.get<NotificationSubscriptionContract>();
+  notificationSubscription.resyncSubscriptions();
+  FirebaseMessaging.instance.onTokenRefresh
+      .listen((_) => notificationSubscription.resyncSubscriptions());
   //Setting SystmeUIMode
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge,
       overlays: [SystemUiOverlay.top, SystemUiOverlay.bottom]);

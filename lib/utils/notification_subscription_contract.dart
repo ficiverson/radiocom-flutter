@@ -6,6 +6,7 @@ abstract class NotificationSubscriptionContract {
   Future<void> subscribeToTopic(String channelName);
   Future<void> unsubscribeFromTopic(String channelName);
   Future<bool> isSubscribed(String channelName);
+  Future<void> resyncSubscriptions();
   void getToken();
   void setScreen(String name);
 }
@@ -19,6 +20,21 @@ class NotificationSubscription implements NotificationSubscriptionContract {
     FirebaseMessaging.instance.getToken().then((token) {
       if (Foundation.kDebugMode) print('FCM token: $token');
     });
+  }
+
+  @override
+  Future<void> resyncSubscriptions() async {
+    final prefs = await SharedPreferences.getInstance();
+    for (final key in prefs.getKeys()) {
+      if (!key.startsWith('notif_')) continue;
+      final tag = key.substring('notif_'.length);
+      if (tag.isEmpty) continue;
+      if (prefs.getBool(key) == true) {
+        await FirebaseMessaging.instance.subscribeToTopic(tag);
+      } else {
+        await FirebaseMessaging.instance.unsubscribeFromTopic(tag);
+      }
+    }
   }
 
   @override
