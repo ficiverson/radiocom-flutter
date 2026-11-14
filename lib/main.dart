@@ -21,6 +21,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:injector/injector.dart';
 import 'package:audio_service/audio_service.dart';
+import 'package:audio_session/audio_session.dart';
 import 'package:cuacfm/ui/player/cuac_audio_handler.dart';
 import 'package:just_audio/just_audio.dart';
 
@@ -105,6 +106,9 @@ void main() async {
     ),
   );
   Injector.appInstance.registerSingleton<CuacAudioHandler>(() => audioHandler);
+
+  final audioSession = await AudioSession.instance;
+  await audioSession.configure(const AudioSessionConfiguration.music());
 
   runApp(MyApp());
 }

@@ -6,6 +6,7 @@ import 'dart:ui' as ui;
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'package:just_audio/just_audio.dart';
+import 'package:audio_session/audio_session.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:cuacfm/domain/invoker/invoker.dart';
 import 'package:cuacfm/domain/result/result.dart';
@@ -542,6 +543,7 @@ class CurrentPlayer implements CurrentPlayerContract {
           restoreDuration = Duration(seconds: 0);
           restorePosition = Duration(seconds: 0);
         }
+        await _acquireAudioFocus();
         await audioPlayer.setAudioSource(audioSource, initialPosition: resumeAt);
         _publishNowPlaying();
         await audioPlayer.play();
@@ -585,6 +587,7 @@ class CurrentPlayer implements CurrentPlayerContract {
           ? episode?.audio ?? RadioStation.base().streamUrl
           : now?.streamUrl() ?? RadioStation.base().streamUrl));
       final resumeAt = isPodcast ? _savedResumePosition() : null;
+      await _acquireAudioFocus();
       await audioPlayer.setAudioSource(audioSource, initialPosition: resumeAt);
       _publishNowPlaying();
       await audioPlayer.play();
@@ -700,6 +703,13 @@ class CurrentPlayer implements CurrentPlayerContract {
     if (_liveReconnecting == value) return;
     _liveReconnecting = value;
     if (onUpdate != null) onUpdate!();
+  }
+
+  Future<void> _acquireAudioFocus() async {
+    try {
+      final session = await AudioSession.instance;
+      await session.setActive(true);
+    } catch (_) {}
   }
 
   @override
