@@ -40,6 +40,13 @@ class CuacAudioHandler extends BaseAudioHandler {
   static const _csGridItem = 2;
   static const _csListItem = 1;
 
+  static const _completionStatus =
+      'androidx.media.utils.extras.COMPLETION_STATUS';
+  static const _completionPercentage =
+      'androidx.media.utils.extras.COMPLETION_PERCENTAGE';
+  static const _completionPartiallyPlayed = 1;
+  static const _completionFullyPlayed = 2;
+
   static const _monthsGl = [
     'xan', 'feb', 'mar', 'abr', 'mai', 'xuñ',
     'xul', 'ago', 'set', 'out', 'nov', 'dec'
@@ -301,7 +308,7 @@ class CuacAudioHandler extends BaseAudioHandler {
         title: m['title'] as String? ?? '',
         artist: '$program · ${_formatPos(pos)}',
         artUri: _artUri(m['logoUrl'] as String? ?? ''),
-        extras: _group('Seguir escoitando'),
+        extras: _progressExtras(e.key, _group('Seguir escoitando')),
       );
     }).toList();
   }
@@ -388,6 +395,7 @@ class CuacAudioHandler extends BaseAudioHandler {
         title: ep.title,
         artist: program?.name ?? 'CUAC FM',
         artUri: _artUri(program?.logoUrl ?? ''),
+        extras: _progressExtras(ep.audio),
       );
     }).toList();
   }
@@ -414,6 +422,7 @@ class CuacAudioHandler extends BaseAudioHandler {
           title: item['title'] ?? '',
           artist: item['programName'] ?? 'CUAC FM',
           artUri: _artUri(fresh),
+          extras: _progressExtras(item['audio'] as String? ?? ''),
         );
       }),
     ];
@@ -744,6 +753,28 @@ class CuacAudioHandler extends BaseAudioHandler {
     } else {
       await player.play();
     }
+  }
+
+  Map<String, dynamic> _progressExtras(String audioId,
+      [Map<String, dynamic>? base]) {
+    final extras = <String, dynamic>{};
+    if (base != null) extras.addAll(base);
+    if (audioId.isEmpty) return extras;
+    try {
+      final store =
+          Injector.appInstance.get<EpisodeProgressLocalDataSourceContract>();
+      final progress = store.getProgress(audioId);
+      if (progress == null) return extras;
+      final pos = (progress['position'] as num?)?.toInt() ?? 0;
+      final dur = (progress['duration'] as num?)?.toInt() ?? 0;
+      if (progress['completed'] == true) {
+        extras[_completionStatus] = _completionFullyPlayed;
+      } else if (pos > 0 && dur > 0) {
+        extras[_completionStatus] = _completionPartiallyPlayed;
+        extras[_completionPercentage] = (pos / dur).clamp(0.0, 1.0);
+      }
+    } catch (_) {}
+    return extras;
   }
 
   Map<String, dynamic> _gridStyle() => {
