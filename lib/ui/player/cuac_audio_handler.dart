@@ -125,6 +125,8 @@ class CuacAudioHandler extends BaseAudioHandler {
         if (!_isLive) MediaAction.seek,
         if (!_isLive) MediaAction.seekForward,
         if (!_isLive) MediaAction.seekBackward,
+        if (!_isLive) MediaAction.skipToNext,
+        if (!_isLive) MediaAction.skipToPrevious,
       },
       androidCompactActionIndices: _isLive ? const [0, 1] : const [0, 1, 2],
       processingState: const {
@@ -188,6 +190,12 @@ class CuacAudioHandler extends BaseAudioHandler {
 
   @override
   Future<void> rewind() => _seekBy(-_seekStep);
+
+  @override
+  Future<void> skipToNext() => _seekBy(_seekStep);
+
+  @override
+  Future<void> skipToPrevious() => _seekBy(-_seekStep);
 
   Future<void> _seekBy(Duration offset) async {
     if (_isLive) return;
@@ -301,29 +309,17 @@ class CuacAudioHandler extends BaseAudioHandler {
     return entries.take(2).map((e) {
       _continueByAudio[e.key] = e.value;
       final m = e.value;
-      final pos = (m['position'] as num?)?.toInt() ?? 0;
       final program = m['programName'] as String? ?? 'CUAC FM';
       return MediaItem(
         id: 'cont|${e.key}',
         title: m['title'] as String? ?? '',
-        artist: '$program · ${_formatPos(pos)}',
+        artist: _withLabel(program, _progressLabel(e.key)),
         artUri: _artUri(m['logoUrl'] as String? ?? ''),
         extras: _progressExtras(e.key, _group('Seguir escoitando')),
       );
     }).toList();
   }
 
-  String _formatPos(int seconds) {
-    final h = seconds ~/ 3600;
-    final m = (seconds % 3600) ~/ 60;
-    final s = seconds % 60;
-    final ss = s.toString().padLeft(2, '0');
-    if (h > 0) {
-      final mm = m.toString().padLeft(2, '0');
-      return '$h:$mm:$ss';
-    }
-    return '$m:$ss';
-  }
 
   Future<List<MediaItem>> _recentChildren() async {
     final formatter = DateFormat('dd/MM/yyyy');
@@ -393,7 +389,7 @@ class CuacAudioHandler extends BaseAudioHandler {
       return MediaItem(
         id: 'ep|$rssUrl|${ep.audio}',
         title: ep.title,
-        artist: program?.name ?? 'CUAC FM',
+        artist: _withLabel(program?.name ?? 'CUAC FM', _progressLabel(ep.audio)),
         artUri: _artUri(program?.logoUrl ?? ''),
         extras: _progressExtras(ep.audio),
       );
@@ -420,7 +416,8 @@ class CuacAudioHandler extends BaseAudioHandler {
         return MediaItem(
           id: 'pl|${item['audio']}',
           title: item['title'] ?? '',
-          artist: item['programName'] ?? 'CUAC FM',
+          artist: _withLabel(item['programName'] ?? 'CUAC FM',
+              _progressLabel(item['audio'] as String? ?? '')),
           artUri: _artUri(fresh),
           extras: _progressExtras(item['audio'] as String? ?? ''),
         );
@@ -776,6 +773,35 @@ class CuacAudioHandler extends BaseAudioHandler {
     } catch (_) {}
     return extras;
   }
+
+  String? _progressLabel(String audioId) {
+    if (audioId.isEmpty) return null;
+    try {
+      final store =
+          Injector.appInstance.get<EpisodeProgressLocalDataSourceContract>();
+      final progress = store.getProgress(audioId);
+      if (progress == null) return null;
+      if (progress['completed'] == true) return 'Escoitado';
+      final pos = (progress['position'] as num?)?.toInt() ?? 0;
+      final dur = (progress['duration'] as num?)?.toInt() ?? 0;
+      if (pos > 0 && dur > 0 && pos < dur) {
+        return 'Restante: ${_formatRemaining(dur - pos)}';
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  String _formatRemaining(int seconds) {
+    final totalMin = (seconds / 60).ceil();
+    if (totalMin < 1) return '<1 min';
+    if (totalMin < 60) return '$totalMin min';
+    final h = totalMin ~/ 60;
+    final m = totalMin % 60;
+    return m == 0 ? '$h h' : '$h h $m min';
+  }
+
+  String _withLabel(String base, String? label) =>
+      label == null ? base : '$base · $label';
 
   Map<String, dynamic> _gridStyle() => {
         _csBrowsableHint: _csGridItem,
