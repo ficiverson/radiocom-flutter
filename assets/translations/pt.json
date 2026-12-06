@@ -26,7 +26,9 @@
     "podcast_error" : "Não conseguimos carregar os podcasts neste momento.",
     "podcast_retry" : "Tenta de novo dentro de um bocado.",
     "categories" : "Categorias",
-    "see_all" : "Ver todos"
+    "see_all" : "Ver todos",
+    "read" : "Ler",
+    "latest_bulletins" : "Últimos boletins"
   },
   "podcast_controls" : {
     "msg" : "Streaming em direto da rádio comunitária da Corunha. 103.4 FM. Para mais informação visita: www.cuacfm.org",
@@ -61,6 +63,10 @@
   "settings" : {
     "rating_title" : "Estás a gostar da app e das nossas emissões?",
     "rating_body" : "Por favor, considera avaliar-nos na loja de aplicações para que mais pessoas descubram a CUAC.",
+    "designed_in" : "Desenhada na Corunha",
+    "your_name" : "O teu nome",
+    "name_hint" : "Como te chamas?",
+    "name_empty" : "Não definido",
     "station_section" : {
       "name" : "Sobre nós",
       "item1" : "História",

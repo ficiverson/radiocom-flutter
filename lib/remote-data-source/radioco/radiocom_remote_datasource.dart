@@ -11,10 +11,18 @@ import 'package:cuacfm/models/time_table.dart';
 import 'package:cuacfm/remote-data-source/network/radioco_api.dart';
 import 'package:cuacfm/utils/cuac_client.dart';
 import 'package:cuacfm/utils/simple_client.dart';
+import 'package:firebase_crashlytics/firebase_crashlytics.dart';
 import 'package:injector/injector.dart';
 
 class RadiocoRemoteDataSource implements RadiocoRemoteDataSourceContract {
   final CUACClient client = Injector.appInstance.get<CUACClient>();
+
+  void _report(Object error, StackTrace stack, String reason) {
+    try {
+      FirebaseCrashlytics.instance
+          .recordError(error, stack, reason: reason, fatal: false);
+    } catch (_) {}
+  }
   RadiocoAPIContract radiocoAPI =
       Injector.appInstance.get<RadiocoAPIContract>();
   final String publishState = "publish";
@@ -24,7 +32,8 @@ class RadiocoRemoteDataSource implements RadiocoRemoteDataSourceContract {
     try {
       var res = await this.client.get(url);
       return RadioStation.fromInstance(res);
-    } catch (exception) {
+    } catch (exception, stack) {
+      _report(exception, stack, 'getRadioStationData');
       return RadioStation.base();
     }
   }
@@ -34,7 +43,8 @@ class RadiocoRemoteDataSource implements RadiocoRemoteDataSourceContract {
     try {
       var res = await this.client.get(url);
       return Now.fromInstance(res);
-    } catch (exception) {
+    } catch (exception, stack) {
+      _report(exception, stack, 'getLiveBroadcast');
       return null;
     }
   }
@@ -53,7 +63,8 @@ class RadiocoRemoteDataSource implements RadiocoRemoteDataSourceContract {
       List<TimeTable> programsTimeTable =
           res.map((g) => new TimeTable.fromInstance(g)).toList();
       return programsTimeTable;
-    } catch (exception) {
+    } catch (exception, stack) {
+      _report(exception, stack, 'getTimetableData');
       return [];
     }
   }
@@ -66,7 +77,8 @@ class RadiocoRemoteDataSource implements RadiocoRemoteDataSourceContract {
       List<Program> programs =
           res.map((g) => new Program.fromInstance(g)).toList();
       return programs;
-    } catch (exception) {
+    } catch (exception, stack) {
+      _report(exception, stack, 'getAllPodcasts');
       return [];
     }
   }
@@ -82,7 +94,8 @@ class RadiocoRemoteDataSource implements RadiocoRemoteDataSourceContract {
       );
       List<New> newsList = res.map((n) => new New.fromInstance(n)).toList();
       return newsList;
-    } catch (err) {
+    } catch (err, stack) {
+      _report(err, stack, 'getNews');
       return [];
     }
   }
@@ -97,8 +110,8 @@ class RadiocoRemoteDataSource implements RadiocoRemoteDataSourceContract {
       List<Episode> episodesList =
           res.map((n) => new Episode.fromInstance(n)).toList();
       return episodesList;
-    } catch (err) {
-      print(err);
+    } catch (err, stack) {
+      _report(err, stack, 'getEpisodes');
       return [];
     }
   }
@@ -121,8 +134,8 @@ class RadiocoRemoteDataSource implements RadiocoRemoteDataSourceContract {
       } else {
         return null;
       }
-    } catch (err) {
-      print(err);
+    } catch (err, stack) {
+      _report(err, stack, 'getOutstanding');
       return null;
     }
   }

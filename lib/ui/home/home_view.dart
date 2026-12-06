@@ -9,6 +9,9 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:cuacfm/domain/repository/radiocom_repository_contract.dart';
 import 'package:cuacfm/injector/dependency_injector.dart';
 import 'package:cuacfm/models/episode.dart';
+import 'package:cuacfm/ui/wrapped/wrapped_view.dart';
+import 'package:cuacfm/ui/wrapped/wrapped_banner.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:cuacfm/models/new.dart';
 import 'package:cuacfm/models/now.dart';
 import 'package:cuacfm/models/outstanding.dart';
@@ -52,6 +55,8 @@ class MyHomePageState extends State<MyHomePage>
   final GlobalKey<ScaffoldState> scaffoldKey = new GlobalKey<ScaffoldState>();
   BottomBarOption bottomBarOption = BottomBarOption.HOME;
   bool shouldShowPlayer = false;
+  String _userName = '';
+  bool _wrappedBannerClosed = false;
   final ScrollController _homeScrollController = ScrollController();
   double _homeScrollOffset = 0.0;
   final PageController _newsPageController = PageController();
@@ -66,6 +71,9 @@ class MyHomePageState extends State<MyHomePage>
   final Map<String, bool> _podcastHasEpisodes = {};
   bool _episodesChecked = false;
   String? _loadingRssUrl;
+  Program? _noticiasProgram;
+  List<Episode> _noticiasEpisodes = [];
+  bool _noticiasLoading = false;
   List<New> _lastNews = [];
   List<TimeTable> _timeTable = [];
   List<TimeTable> _recentPodcast = [];
@@ -243,6 +251,7 @@ class MyHomePageState extends State<MyHomePage>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     switch (state) {
       case AppLifecycleState.resumed:
+        _loadUserName();
         if (!isContentUpdated) {
           isContentUpdated = true;
           _presenter.onHomeResumed();
@@ -314,6 +323,7 @@ class MyHomePageState extends State<MyHomePage>
   ).invokeMethod('changeScreen', {"currentScreen": "main", "close": false});
 }
     _presenter = Injector.appInstance.get<HomePresenter>();
+    _loadUserName();
     _loadCachedPrograms();
     _presenter.init();
     _presenter.onSetScreen();
@@ -374,11 +384,7 @@ class MyHomePageState extends State<MyHomePage>
       if (mounted) _presenter.onHomeResumed();
     });
 
-    _presenter.currentPlayer.onUpdate = () {
-      if (mounted) setState(() {
-        shouldShowPlayer = _presenter.currentPlayer.isPlaying() || _presenter.currentPlayer.isPaused() || _presenter.currentPlayer.isLiveReconnecting();
-      });
-    };
+    _registerPlayerUpdates();
 
     WidgetsBinding.instance.addObserver(this);
     appThemeModeNotifier.addListener(_onAppSettingsChanged);
@@ -607,6 +613,35 @@ class MyHomePageState extends State<MyHomePage>
       generatePodcast();
     }
     _checkPodcastEpisodes(podcasts);
+    _loadNoticiasCoruna(podcasts);
+  }
+
+  void _loadNoticiasCoruna(List<Program> podcasts) async {
+    if (_noticiasLoading) return;
+    Program? program;
+    for (final p in podcasts) {
+      final url = p.rssUrl.toLowerCase();
+      final name = p.name.toLowerCase();
+      if (url.contains('noticias-de-coruna') ||
+          (name.contains('noticias') && name.contains('coru'))) {
+        program = p;
+        break;
+      }
+    }
+    if (program == null || program.rssUrl.isEmpty) return;
+    _noticiasLoading = true;
+    _noticiasProgram = program;
+    try {
+      final result = await Injector.appInstance
+          .get<CuacRepositoryContract>()
+          .getEpisodes(program.rssUrl);
+      final episodes = List<Episode>.from(result.data ?? []);
+      episodes.sort((a, b) => b.pubDate.compareTo(a.pubDate));
+      if (mounted) {
+        setState(() => _noticiasEpisodes = episodes.take(4).toList());
+      }
+    } catch (_) {}
+    _noticiasLoading = false;
   }
 
   int _currentIsoWeek() {
@@ -1030,12 +1065,52 @@ class MyHomePageState extends State<MyHomePage>
                   style: TextStyle(
                     letterSpacing: 0,
                     color: _colors.fontH1,
-                    fontSize: 30,
+                    fontSize: 24,
                     fontWeight: FontWeight.w700,
                   ),
                 ),
               ),
 
+
+              // CUAC WRAPPED
+              if (WrappedView.isAvailable() && !_wrappedBannerClosed)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20.0, 6.0, 20.0, 0.0),
+                  child: WrappedBanner(
+                    height: 108,
+                    showRibbons: true,
+                    onClose: _closeWrappedBanner,
+                    onTap: () {
+                      Navigator.of(context).push(MaterialPageRoute(
+                        builder: (_) => const WrappedView(),
+                      ));
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          Text('CUAC Wrapped ${DateTime.now().year}',
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 20)),
+                          const SizedBox(height: 6),
+                          Text(
+                            'O teu ano na radio comunitaria. Toca para descubrilo.',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                                color: Colors.white.withValues(alpha: 0.7),
+                                fontSize: 13,
+                                fontWeight: FontWeight.w500),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
 
               // 1. EN DIRECTO
 
@@ -1140,16 +1215,6 @@ Builder(builder: (context) {
                                         color: Color(0xFF1A1A1A),
                                         fontSize: 22,
                                         fontWeight: FontWeight.w700,
-                                        letterSpacing: 0,
-                                      ),
-                                    ),
-                                    SizedBox(height: 4),
-                                    Text(
-                                      "CUAC FM 103.4",
-                                      style: TextStyle(
-                                        color: Color(0xFF1A1A1A).withValues(alpha: 0.6),
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.w400,
                                         letterSpacing: 0,
                                       ),
                                     ),
@@ -1322,7 +1387,7 @@ Builder(builder: (context) {
                   return Column(
                     children: [
                       SizedBox(
-                        height: 308,
+                        height: 290,
                         child: PageView.builder(
                           controller: _outstandingPageController,
                           onPageChanged: (i) => setState(() => _currentOutstandingPage = i),
@@ -1790,53 +1855,92 @@ Builder(builder: (context) {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
             SizedBox(height: 16),
-            Container(
-              width: queryData.size.width,
-              decoration: BoxDecoration(
-                color: appThemeModeNotifier.value == ThemeMode.dark || (appThemeModeNotifier.value == ThemeMode.system && MediaQuery.of(context).platformBrightness == Brightness.dark) ? Color(0xFF6C5A13) : Color(0xFFF3E29C),
-                borderRadius: BorderRadius.circular(16),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(12.0, 12.0, 12.0, 0.0),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(10),
-                      child: SizedBox(
-                        width: double.infinity,
-                        height: 200.0,
-                        child: CustomImage(
-                          radius: 0,
-                          background: false,
-                          fit: BoxFit.cover,
-                          resPath: outstanding.logoUrl,
-                        ),
-                      ),
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16.0, 10.0, 16.0, 14.0),
-                    child: Text(
-                      outstanding.title,
-                      textAlign: TextAlign.left,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        letterSpacing: 0,
-                        height: 1.2,
-                        color: appThemeModeNotifier.value == ThemeMode.dark || (appThemeModeNotifier.value == ThemeMode.system && MediaQuery.of(context).platformBrightness == Brightness.dark) ? Colors.white : Color(0xFF1A1A1A),
-                        fontSize: 16,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
+            _outstandingCardBody(outstanding),
             SizedBox(height: 5),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _outstandingCardBody(Outstanding outstanding) {
+    final isDark = appThemeModeNotifier.value == ThemeMode.dark ||
+        (appThemeModeNotifier.value == ThemeMode.system &&
+            MediaQuery.of(context).platformBrightness == Brightness.dark);
+    final cardColor = isDark ? Color(0xFF6C5A13) : Color(0xFFF3E29C);
+    final textColor = isDark ? Colors.white : Color(0xFF1A1A1A);
+    return Container(
+      width: double.infinity,
+      decoration: BoxDecoration(
+        color: cardColor,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          ClipRRect(
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
+            child: SizedBox(
+              width: double.infinity,
+              height: 182.0,
+              child: CustomImage(
+                radius: 0,
+                background: false,
+                fit: BoxFit.cover,
+                resPath: outstanding.logoUrl,
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16.0, 12.0, 12.0, 12.0),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    outstanding.title,
+                    textAlign: TextAlign.left,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      letterSpacing: 0,
+                      height: 1.2,
+                      color: textColor,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                SizedBox(width: 10),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: textColor,
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        SafeMap.safe(
+                            _localization.translateMap("home"), ["read"]),
+                        style: TextStyle(
+                          letterSpacing: 0,
+                          color: cardColor,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      SizedBox(width: 5),
+                      FaIcon(FontAwesomeIcons.angleRight,
+                          color: cardColor, size: 12),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -1848,50 +1952,7 @@ Builder(builder: (context) {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           SizedBox(height: 20),
-          Container(
-            width: double.infinity,
-            decoration: BoxDecoration(
-              color: appThemeModeNotifier.value == ThemeMode.dark || (appThemeModeNotifier.value == ThemeMode.system && MediaQuery.of(context).platformBrightness == Brightness.dark) ? Color(0xFF6C5A13) : Color(0xFFF3E29C),
-              borderRadius: BorderRadius.circular(16),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(12.0, 12.0, 12.0, 0.0),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(10),
-                    child: SizedBox(
-                      width: double.infinity,
-                      height: 200.0,
-                      child: CustomImage(
-                        radius: 0,
-                        background: false,
-                        fit: BoxFit.cover,
-                        resPath: outstanding.logoUrl,
-                      ),
-                    ),
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16.0, 10.0, 16.0, 14.0),
-                  child: Text(
-                    outstanding.title,
-                    textAlign: TextAlign.left,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      letterSpacing: 0,
-                      height: 1.2,
-                      color: appThemeModeNotifier.value == ThemeMode.dark || (appThemeModeNotifier.value == ThemeMode.system && MediaQuery.of(context).platformBrightness == Brightness.dark) ? Colors.white : Color(0xFF1A1A1A),
-                      fontSize: 16,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
+          _outstandingCardBody(outstanding),
         ],
       ),
     );
@@ -1966,7 +2027,7 @@ Builder(builder: (context) {
           episodes.sort((a, b) =>
               (a.pubDate.difference(item.start).inSeconds.abs())
                   .compareTo(b.pubDate.difference(item.start).inSeconds.abs()));
-          Navigator.of(context).push(PageRouteBuilder(
+          await Navigator.of(context).push(PageRouteBuilder(
             settings: RouteSettings(name: "episodedetail"),
             pageBuilder: (_, __, ___) => EpisodeDetail(
               episode: episodes.first,
@@ -1977,6 +2038,14 @@ Builder(builder: (context) {
                 FadeTransition(opacity: animation, child: child),
             transitionDuration: const Duration(milliseconds: 200),
           ));
+          _registerPlayerUpdates();
+          if (mounted) {
+            setState(() {
+              shouldShowPlayer = _presenter.currentPlayer.isPlaying() ||
+                  _presenter.currentPlayer.isPaused() ||
+                  _presenter.currentPlayer.isLiveReconnecting();
+            });
+          }
         },
         child: Padding(
           padding: const EdgeInsets.only(top: 0, bottom: 6.0),
@@ -2125,6 +2194,162 @@ Builder(builder: (context) {
           ),
         ),
       ],
+    );
+  }
+
+  void _registerPlayerUpdates() {
+    _presenter.currentPlayer.onUpdate = () {
+      if (mounted) {
+        setState(() {
+          shouldShowPlayer = _presenter.currentPlayer.isPlaying() ||
+              _presenter.currentPlayer.isPaused() ||
+              _presenter.currentPlayer.isLiveReconnecting();
+        });
+      }
+    };
+  }
+
+  Widget _getNoticiasCorunaSection() {
+    final program = _noticiasProgram;
+    if (program == null || _noticiasEpisodes.isEmpty) return SizedBox.shrink();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20.0, 28.0, 20.0, 16.0),
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => _presenter.onPodcastClicked(program),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Flexible(
+                      child: Text(
+                        program.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          letterSpacing: 0,
+                          color: _colors.font,
+                          fontSize: 23,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                    SizedBox(width: 8),
+                    FaIcon(FontAwesomeIcons.angleRight,
+                        color: _colors.font, size: 18),
+                  ],
+                ),
+                SizedBox(height: 3),
+                Text(
+                  SafeMap.safe(
+                      _localization.translateMap("home"), ["latest_bulletins"]),
+                  style: TextStyle(
+                    letterSpacing: 0,
+                    color: _colors.fontGrey,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        SizedBox(
+          height: 214,
+          child: ListView.builder(
+            key: PageStorageKey<String>("noticias_coruna"),
+            physics: BouncingScrollPhysics(),
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.fromLTRB(20, 0, 8, 0),
+            itemCount: _noticiasEpisodes.length,
+            itemBuilder: (_, int i) => Padding(
+              padding: const EdgeInsets.only(right: 12),
+              child: _buildBulletinCard(_noticiasEpisodes[i], program),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildBulletinCard(Episode ep, Program program) {
+    final monthKeys = ["jan","feb","mar","apr","may","jun","jul","ago","sep","oct","nov","dec"];
+    final monthStr = SafeMap.safe(
+            _localization.translateMap("months"), [monthKeys[ep.pubDate.month - 1]])
+        .toUpperCase();
+    final dateLabel = "${ep.pubDate.day} $monthStr ${ep.pubDate.year}";
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () async {
+        await Navigator.of(context).push(PageRouteBuilder(
+          settings: RouteSettings(name: "episodedetail"),
+          pageBuilder: (_, __, ___) => EpisodeDetail(
+            episode: ep,
+            programName: program.name,
+            logoUrl: program.logoUrl,
+          ),
+          transitionsBuilder: (_, animation, __, child) =>
+              FadeTransition(opacity: animation, child: child),
+          transitionDuration: const Duration(milliseconds: 200),
+        ));
+        _registerPlayerUpdates();
+        if (mounted) {
+          setState(() {
+            shouldShowPlayer = _presenter.currentPlayer.isPlaying() ||
+                _presenter.currentPlayer.isPaused() ||
+                _presenter.currentPlayer.isLiveReconnecting();
+          });
+        }
+      },
+      child: SizedBox(
+        width: 150,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(12),
+              child: AspectRatio(
+                aspectRatio: 1,
+                child: CustomImage(
+                  radius: 0,
+                  background: true,
+                  backgroundColor: Colors.white,
+                  fit: BoxFit.cover,
+                  resPath: program.logoUrl,
+                ),
+              ),
+            ),
+            SizedBox(height: 8),
+            Text(
+              ep.title,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: _colors.font,
+                fontWeight: FontWeight.w600,
+                fontSize: 14,
+                letterSpacing: 0,
+                height: 1.25,
+              ),
+            ),
+            SizedBox(height: 3),
+            Text(
+              dateLabel,
+              style: TextStyle(
+                color: _colors.fontGrey,
+                fontSize: 11,
+                fontWeight: FontWeight.w500,
+                letterSpacing: 0,
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -2356,6 +2581,7 @@ Builder(builder: (context) {
                   ),
                   _getWeeklyDiscovery(),
                   _getWeeklyEpisodesSection(),
+                  _getNoticiasCorunaSection(),
                   _getCategoriesLayout(),
                   SizedBox(height: shouldShowPlayer ? 60.0 : 10.0),
                 ],
@@ -2387,6 +2613,23 @@ Builder(builder: (context) {
     }
   }
 
+  Future<void> _loadUserName() async {
+    final prefs = await SharedPreferences.getInstance();
+    final name = prefs.getString('user_name') ?? '';
+    if (mounted && name != _userName) setState(() => _userName = name);
+    final closed =
+        prefs.getBool('wrapped_banner_closed_${DateTime.now().year}') ?? false;
+    if (mounted && closed != _wrappedBannerClosed) {
+      setState(() => _wrappedBannerClosed = closed);
+    }
+  }
+
+  Future<void> _closeWrappedBanner() async {
+    setState(() => _wrappedBannerClosed = true);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('wrapped_banner_closed_${DateTime.now().year}', true);
+  }
+
   String _getWelcomeText() {
     String welcomeText = SafeMap.safe(_localization.translateMap('home'), [
       "welcome_msg_1",
@@ -2405,6 +2648,7 @@ Builder(builder: (context) {
         "welcome_msg_3",
       ]);
     }
+    if (_userName.isNotEmpty) return '$welcomeText, $_userName';
     return welcomeText;
   }
 

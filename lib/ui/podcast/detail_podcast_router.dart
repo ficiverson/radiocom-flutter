@@ -44,7 +44,7 @@ class DetailPodcastRouter implements DetailPodcastRouterContract {
 
   @override
   goToPodcastControls(Episode episode) {
-    Navigator.of(Injector.appInstance.get<BuildContext>()).push(
+    return Navigator.of(Injector.appInstance.get<BuildContext>()).push(
         PageRouteBuilder(
             settings: RouteSettings(name: "podcastcontrolsdetail"),
             pageBuilder: (_, __, ___) => PodcastControls(episode: episode),

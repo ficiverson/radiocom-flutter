@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:audio_service/audio_service.dart';
+import 'package:firebase_crashlytics/firebase_crashlytics.dart';
 import 'package:cuacfm/data/datasource/episode_progress_local_datasource_contract.dart';
 import 'package:cuacfm/domain/invoker/invoker.dart';
 import 'package:cuacfm/domain/repository/radiocom_repository_contract.dart';
@@ -160,7 +161,9 @@ class CuacAudioHandler extends BaseAudioHandler {
         await player.resume();
         return;
       }
-    } catch (_) {}
+    } catch (e, st) {
+      _report(e, st, 'AA play()');
+    }
     await _player.play();
   }
 
@@ -168,7 +171,9 @@ class CuacAudioHandler extends BaseAudioHandler {
   Future<void> pause() async {
     try {
       Injector.appInstance.get<CurrentPlayerContract>().pause();
-    } catch (_) {}
+    } catch (e, st) {
+      _report(e, st, 'AA pause()');
+    }
     await _player.pause();
   }
 
@@ -176,7 +181,9 @@ class CuacAudioHandler extends BaseAudioHandler {
   Future<void> stop() async {
     try {
       Injector.appInstance.get<CurrentPlayerContract>().stop();
-    } catch (_) {}
+    } catch (e, st) {
+      _report(e, st, 'AA stop()');
+    }
     _allProgramsCacheTime = null; // invalidate on stop so next session fetches fresh
     await _player.stop();
     await super.stop();
@@ -219,6 +226,10 @@ class CuacAudioHandler extends BaseAudioHandler {
   @override
   Future<List<MediaItem>> getChildren(String parentMediaId,
       [Map<String, dynamic>? options]) async {
+    try {
+      FirebaseCrashlytics.instance
+          .setCustomKey('aa_browse_parent', parentMediaId);
+    } catch (_) {}
     switch (parentMediaId) {
       case AudioService.browsableRootId:
         return [
@@ -260,7 +271,9 @@ class CuacAudioHandler extends BaseAudioHandler {
     try {
       final result = await _repository.getLiveBroadcast();
       if (result is Success) now = result.data;
-    } catch (_) {}
+    } catch (e, st) {
+      _report(e, st, 'AA _homeChildren getLiveBroadcast');
+    }
     _liveNow = now ?? Now.mock();
     final items = <MediaItem>[
       MediaItem(
@@ -291,7 +304,9 @@ class CuacAudioHandler extends BaseAudioHandler {
     try {
       store =
           Injector.appInstance.get<EpisodeProgressLocalDataSourceContract>();
-    } catch (_) {}
+    } catch (e, st) {
+      _report(e, st, 'AA _continueChildren store');
+    }
     if (store == null) return [];
     final entries = store.getAll().entries.where((e) {
       final m = e.value;
@@ -332,7 +347,9 @@ class CuacAudioHandler extends BaseAudioHandler {
       if (result is Success) {
         timetable = List<TimeTable>.from(result.data ?? []);
       }
-    } catch (_) {}
+    } catch (e, st) {
+      _report(e, st, 'AA _recentChildren getTimetableData');
+    }
     final finished = timetable
         .where((e) =>
             e.type != 'S' && e.end.isBefore(nowDate) && e.rssUrl.isNotEmpty)
@@ -341,7 +358,7 @@ class CuacAudioHandler extends BaseAudioHandler {
     final seen = <String>{};
     final recent = finished.where((e) => seen.add(e.name)).take(20).toList();
     _recentByKey.clear();
-    return recent.map((e) {
+    final recentItems = recent.map((e) {
       final key = 'recent|${e.rssUrl}|${e.start.millisecondsSinceEpoch}';
       _recentByKey[key] = e;
       return MediaItem(
@@ -349,6 +366,39 @@ class CuacAudioHandler extends BaseAudioHandler {
         title: e.name,
         artist: '${e.start.day} ${_monthsGl[e.start.month - 1]}',
         artUri: _artUri(e.logoUrl),
+        extras: _group('Últimos episodios'),
+      );
+    }).toList();
+    final items = await _noticiasBulletins();
+    items.addAll(recentItems);
+    return items;
+  }
+
+  Future<List<MediaItem>> _noticiasBulletins() async {
+    Program? found;
+    for (final p in await _allPrograms()) {
+      final url = p.rssUrl.toLowerCase();
+      final name = p.name.toLowerCase();
+      if (url.contains('noticias-de-coruna') ||
+          (name.contains('noticias') && name.contains('coru'))) {
+        found = p;
+        break;
+      }
+    }
+    if (found == null || found.rssUrl.isEmpty) return [];
+    final program = found;
+    _favoriteByRss[program.rssUrl] = program;
+    final episodes = await _episodesFor(program.rssUrl);
+    if (episodes.isEmpty) return [];
+    final sorted = List<Episode>.from(episodes)
+      ..sort((a, b) => b.pubDate.compareTo(a.pubDate));
+    return sorted.take(4).map((ep) {
+      return MediaItem(
+        id: 'ep|${program.rssUrl}|${ep.audio}',
+        title: ep.title,
+        artist: '${ep.pubDate.day} ${_monthsGl[ep.pubDate.month - 1]}',
+        artUri: _artUri(program.logoUrl),
+        extras: _progressExtras(ep.audio, _group('Noticias da Coruña')),
       );
     }).toList();
   }
@@ -453,7 +503,9 @@ class CuacAudioHandler extends BaseAudioHandler {
       if (result is Success) {
         episodes = List<Episode>.from(result.data ?? []);
       }
-    } catch (_) {}
+    } catch (e, st) {
+      _report(e, st, 'AA _episodesFor getEpisodes');
+    }
     if (_episodesByRss.length >= _episodeCacheMax) {
       _episodesByRss.remove(_episodesByRss.keys.first);
     }
@@ -619,7 +671,9 @@ class CuacAudioHandler extends BaseAudioHandler {
         _allProgramsCache = List<Program>.from(result.data ?? []);
         _allProgramsCacheTime = now;
       }
-    } catch (_) {}
+    } catch (e, st) {
+      _report(e, st, 'AA _allPrograms getAllPodcasts');
+    }
     return _allProgramsCache;
   }
 
@@ -723,7 +777,9 @@ class CuacAudioHandler extends BaseAudioHandler {
       try {
         final result = await _repository.getLiveBroadcast();
         if (result is Success) now = result.data;
-      } catch (_) {}
+      } catch (e, st) {
+        _report(e, st, 'AA _playLive getLiveBroadcast');
+      }
       now ??= Now.mock();
       _liveNow = now;
     }
@@ -770,7 +826,9 @@ class CuacAudioHandler extends BaseAudioHandler {
         extras[_completionStatus] = _completionPartiallyPlayed;
         extras[_completionPercentage] = (pos / dur).clamp(0.0, 1.0);
       }
-    } catch (_) {}
+    } catch (e, st) {
+      _report(e, st, 'AA _progressExtras');
+    }
     return extras;
   }
 
@@ -787,7 +845,9 @@ class CuacAudioHandler extends BaseAudioHandler {
       if (pos > 0 && dur > 0 && pos < dur) {
         return 'Restante: ${_formatRemaining(dur - pos)}';
       }
-    } catch (_) {}
+    } catch (e, st) {
+      _report(e, st, 'AA _progressLabel');
+    }
     return null;
   }
 
@@ -802,6 +862,14 @@ class CuacAudioHandler extends BaseAudioHandler {
 
   String _withLabel(String base, String? label) =>
       label == null ? base : '$base · $label';
+
+  void _report(Object error, StackTrace stack, String reason) {
+    try {
+      final crashlytics = FirebaseCrashlytics.instance;
+      crashlytics.setCustomKey('source', 'android_auto_handler');
+      crashlytics.recordError(error, stack, reason: reason, fatal: false);
+    } catch (_) {}
+  }
 
   Map<String, dynamic> _gridStyle() => {
         _csBrowsableHint: _csGridItem,
@@ -827,11 +895,15 @@ class CuacAudioHandler extends BaseAudioHandler {
     try {
       final result = await _repository.getAllPodcasts();
       if (result is Success) programs = List<Program>.from(result.data ?? []);
-    } catch (_) {}
+    } catch (e, st) {
+      _report(e, st, 'AA _discoverPrograms getAllPodcasts');
+    }
     Box? cache;
     try {
       cache = Hive.box('episodes_cache');
-    } catch (_) {}
+    } catch (e, st) {
+      _report(e, st, 'AA _discoverPrograms episodes_cache');
+    }
     final withEpisodes = programs
         .where((p) => p.rssUrl.isNotEmpty && cache?.get(p.rssUrl) == true)
         .toList();

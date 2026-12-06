@@ -6,7 +6,6 @@ import 'dart:ui' as ui;
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'package:just_audio/just_audio.dart';
-import 'package:audio_session/audio_session.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:cuacfm/domain/invoker/invoker.dart';
 import 'package:cuacfm/domain/result/result.dart';
@@ -19,6 +18,7 @@ import 'package:cuacfm/models/episode.dart';
 import 'package:cuacfm/models/now.dart';
 import 'package:cuacfm/models/radiostation.dart';
 import 'package:firebase_analytics/firebase_analytics.dart';
+import 'package:firebase_crashlytics/firebase_crashlytics.dart';
 import 'package:flutter/services.dart';
 import 'package:audio_service/audio_service.dart';
 import 'package:cuacfm/ui/player/cuac_audio_handler.dart';
@@ -478,13 +478,19 @@ class CurrentPlayer implements CurrentPlayerContract {
           playerState = AudioPlayerState.play;
           if (onUpdate != null) onUpdate!();
           if (onConnection != null) onConnection!(false);
-        } else if (!event.playing && playerState == AudioPlayerState.play &&
+        } else if (isPodcast &&
+            !event.playing &&
+            playerState == AudioPlayerState.play &&
             event.processingState != ProcessingState.completed) {
           playerState = AudioPlayerState.pause;
           if (onUpdate != null) onUpdate!();
           if (onConnection != null) onConnection!(false);
         }
       }, onError: (Object e, StackTrace s) {
+        try {
+          FirebaseCrashlytics.instance.recordError(e, s,
+              reason: 'player stream (isPodcast=$isPodcast)', fatal: false);
+        } catch (_) {}
         if (!isPodcast && !_userPaused && _userWantsLive) {
           _scheduleLiveRetry();
         }
@@ -543,20 +549,13 @@ class CurrentPlayer implements CurrentPlayerContract {
           restoreDuration = Duration(seconds: 0);
           restorePosition = Duration(seconds: 0);
         }
-        await _acquireAudioFocus();
         await audioPlayer.setAudioSource(audioSource, initialPosition: resumeAt);
         _publishNowPlaying();
-        await audioPlayer.play();
-        if (resumeAt == null) await audioPlayer.seek(position);
-        if (!isPodcast) {
-          playerState = AudioPlayerState.play;
-          _startWrappedSession();
-          _logPlay();
-        } else if (audioPlayer.playing) {
-          playerState = AudioPlayerState.play;
-          _startWrappedSession();
-          _logPlay();
-        }
+        unawaited(audioPlayer.play());
+        if (resumeAt == null && isPodcast) unawaited(audioPlayer.seek(position));
+        playerState = AudioPlayerState.play;
+        _startWrappedSession();
+        _logPlay();
         return true;
       } else {
         return false;
@@ -587,16 +586,13 @@ class CurrentPlayer implements CurrentPlayerContract {
           ? episode?.audio ?? RadioStation.base().streamUrl
           : now?.streamUrl() ?? RadioStation.base().streamUrl));
       final resumeAt = isPodcast ? _savedResumePosition() : null;
-      await _acquireAudioFocus();
       await audioPlayer.setAudioSource(audioSource, initialPosition: resumeAt);
       _publishNowPlaying();
-      await audioPlayer.play();
-      if (resumeAt == null) await audioPlayer.seek(position);
-      if (audioPlayer.playing) {
-        playerState = AudioPlayerState.play;
-        _startWrappedSession();
-        _logPlay();
-      }
+      unawaited(audioPlayer.play());
+      if (resumeAt == null && isPodcast) unawaited(audioPlayer.seek(position));
+      playerState = AudioPlayerState.play;
+      _startWrappedSession();
+      _logPlay();
       return true;
     } else {
       return false;
@@ -703,13 +699,6 @@ class CurrentPlayer implements CurrentPlayerContract {
     if (_liveReconnecting == value) return;
     _liveReconnecting = value;
     if (onUpdate != null) onUpdate!();
-  }
-
-  Future<void> _acquireAudioFocus() async {
-    try {
-      final session = await AudioSession.instance;
-      await session.setActive(true);
-    } catch (_) {}
   }
 
   @override
