@@ -126,8 +126,8 @@ class CuacAudioHandler extends BaseAudioHandler {
         if (!_isLive) MediaAction.seek,
         if (!_isLive) MediaAction.seekForward,
         if (!_isLive) MediaAction.seekBackward,
-        if (!_isLive) MediaAction.skipToNext,
-        if (!_isLive) MediaAction.skipToPrevious,
+        if (!_isLive) MediaAction.rewind,
+        if (!_isLive) MediaAction.fastForward,
       },
       androidCompactActionIndices: _isLive ? const [0, 1] : const [0, 1, 2],
       processingState: const {
