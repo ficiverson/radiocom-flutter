@@ -12,7 +12,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 const _yellow = Color(0xFFFCD444);
 const _dark = Color(0xFF1A1A1A);
-const onboardingVersion = 1;
+const onboardingVersion = 2;
 
 class OnboardingView extends StatefulWidget {
   final VoidCallback onFinished;
@@ -26,8 +26,8 @@ class _OnboardingViewState extends State<OnboardingView>
     with TickerProviderStateMixin {
   final PageController _pageController = PageController();
   int _currentPage = 0;
-  // Páxinas: 0=benvida, 1=play, 2=favoritos, 3=playlist, 4=alertas, 5=categorías, 6=idioma
-  static const _totalPages = 6;
+  static const _totalPages = 7;
+  final TextEditingController _nameController = TextEditingController();
 
   // Paso 5: categorías e programas
   final Set<ProgramCategories> _selectedCategories = {};
@@ -92,6 +92,7 @@ class _OnboardingViewState extends State<OnboardingView>
     _loadingMsgTimer?.cancel();
     _dotsController.dispose();
     _pageController.dispose();
+    _nameController.dispose();
     super.dispose();
   }
 
@@ -225,6 +226,12 @@ void _toggleFavorite(Program program) {
       await prefs.setString('app_locale', _selectedLocale!);
       MyApp.setLocale(MyApp.parseLocale(_selectedLocale));
     }
+    final name = _nameController.text.trim();
+    if (name.isNotEmpty) {
+      await prefs.setString('user_name', name);
+    } else {
+      await prefs.remove('user_name');
+    }
     await prefs.setBool('onboarding_completed', true);
     await prefs.setInt('onboarding_version', onboardingVersion);
     widget.onFinished();
@@ -262,6 +269,7 @@ void _toggleFavorite(Program program) {
                       : const BouncingScrollPhysics(),
                   children: [
                     _buildWelcomePage(),
+                    _buildNamePage(),
                     _buildInfoPage(
                       icon: Icons.play_circle_filled,
                       text: "Escoita a nosa emisión en directo, sen publicidade e en calquera parte do mundo.",
@@ -330,6 +338,77 @@ void _toggleFavorite(Program program) {
               fontWeight: FontWeight.w400,
               height: 1.5,
               letterSpacing: 0,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildNamePage() {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 40),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Container(
+            width: 100,
+            height: 100,
+            decoration: const BoxDecoration(color: _dark, shape: BoxShape.circle),
+            child: const Icon(Icons.emoji_emotions, color: _yellow, size: 48),
+          ),
+          const SizedBox(height: 36),
+          const Text(
+            "Como te chamas?",
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: _dark,
+              fontSize: 22,
+              fontWeight: FontWeight.w700,
+              height: 1.4,
+              letterSpacing: 0,
+            ),
+          ),
+          const SizedBox(height: 12),
+          Text(
+            "Usarémolo para saudarte na app. Podes deixalo en branco.",
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: _dark.withValues(alpha: 0.55),
+              fontSize: 14,
+              fontWeight: FontWeight.w400,
+              height: 1.5,
+              letterSpacing: 0,
+            ),
+          ),
+          const SizedBox(height: 28),
+          Container(
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: TextField(
+              controller: _nameController,
+              textAlign: TextAlign.center,
+              textCapitalization: TextCapitalization.words,
+              textInputAction: TextInputAction.done,
+              maxLength: 24,
+              style: const TextStyle(
+                color: _dark,
+                fontSize: 18,
+                fontWeight: FontWeight.w600,
+                letterSpacing: 0,
+              ),
+              decoration: InputDecoration(
+                counterText: "",
+                hintText: "O teu nome",
+                hintStyle: TextStyle(
+                    color: _dark.withValues(alpha: 0.4),
+                    fontWeight: FontWeight.w400),
+                border: InputBorder.none,
+                contentPadding:
+                    const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+              ),
             ),
           ),
         ],
@@ -889,7 +968,7 @@ void _toggleFavorite(Program program) {
               ),
             ),
           ),
-          if (!isLastPage)
+          if (!isLastPage && _currentPage > 1)
             TextButton(
               onPressed: () {
                 _pageController.animateToPage(

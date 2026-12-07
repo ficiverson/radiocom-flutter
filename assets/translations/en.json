@@ -26,7 +26,9 @@
     "podcast_error" : "We can't load the podcasts right now.",
     "podcast_retry" : "Try again in a little while.",
     "categories" : "Categories",
-    "see_all" : "See all"
+    "see_all" : "See all",
+    "read" : "Read",
+    "latest_bulletins" : "Latest bulletins"
   },
   "podcast_controls" : {
     "msg" : "Live streming of the stations. 103.4 FM. For more info visit: www.cuacfm.org",
@@ -61,6 +63,10 @@
   "settings" : {
     "rating_title" : "Are you enjoying the app and our broadcasts?",
     "rating_body" : "Please consider rating us on the app store so more people can discover CUAC.",
+    "designed_in" : "Designed in A Coruña",
+    "your_name" : "Your name",
+    "name_hint" : "What's your name?",
+    "name_empty" : "Not set",
     "station_section" : {
       "name" : "About us",
       "item1" : "History",

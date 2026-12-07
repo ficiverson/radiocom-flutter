@@ -223,8 +223,9 @@ class DetailPodcastPresenter {
 
   onPodcastControlsClicked(Episode? episode) {
     if (episode != null) {
-      router.goToPodcastControls(episode);
+      return router.goToPodcastControls(episode);
     }
+    return Future.value();
   }
 
   //private methods

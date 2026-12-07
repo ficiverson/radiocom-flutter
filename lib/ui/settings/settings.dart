@@ -3,6 +3,9 @@ import 'dart:io';
 
 import 'package:cuacfm/injector/dependency_injector.dart';
 import 'package:cuacfm/models/radiostation.dart';
+import 'package:cuacfm/ui/wrapped/wrapped_view.dart';
+import 'package:cuacfm/ui/wrapped/wrapped_banner.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:cuacfm/translations/localizations.dart';
 import 'package:cuacfm/utils/custom_image.dart';
 import 'package:cuacfm/utils/player_view.dart';
@@ -45,6 +48,8 @@ class SettingsState extends State<Settings>
   double _ratingCardScale = 1.0;
   bool _notificationsPaused = false;
   int _alertsUnread = 0;
+  String _appVersion = '';
+  String _userName = '';
 
   SettingsState() {
     DependencyInjector().injectByView(this);
@@ -154,6 +159,14 @@ class SettingsState extends State<Settings>
     _presenter.init();
     shouldShowPlayer = _presenter.currentPlayer.isPlaying() || _presenter.currentPlayer.isPaused();
     _radioStation = Injector.appInstance.get<RadioStation>();
+    PackageInfo.fromPlatform().then((info) {
+      if (mounted) setState(() => _appVersion = info.version);
+    });
+    SharedPreferences.getInstance().then((prefs) {
+      if (mounted) {
+        setState(() => _userName = prefs.getString('user_name') ?? '');
+      }
+    });
 
     _presenter.currentPlayer.onConnection = (isError) {
       if (mounted) {
@@ -366,6 +379,64 @@ class SettingsState extends State<Settings>
     );
   }
 
+  void _showNameDialog() {
+    final controller = TextEditingController(text: _userName);
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: _colors.palidwhite,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: Text(
+          SafeMap.safe(_localization.translateMap("settings"), ["your_name"]),
+          style: TextStyle(
+              color: _colors.font,
+              fontSize: 18,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 0),
+        ),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          textCapitalization: TextCapitalization.words,
+          maxLength: 24,
+          style: TextStyle(color: _colors.font, fontSize: 16, letterSpacing: 0),
+          decoration: InputDecoration(
+            counterText: "",
+            hintText: SafeMap.safe(
+                _localization.translateMap("settings"), ["name_hint"]),
+            hintStyle: TextStyle(color: _colors.fontGrey),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text(
+                SafeMap.safe(_localization.translateMap("actions"), ["close"]),
+                style: TextStyle(color: _colors.fontGrey, letterSpacing: 0)),
+          ),
+          TextButton(
+            onPressed: () async {
+              final name = controller.text.trim();
+              final prefs = await SharedPreferences.getInstance();
+              if (name.isEmpty) {
+                await prefs.remove('user_name');
+              } else {
+                await prefs.setString('user_name', name);
+              }
+              if (mounted) setState(() => _userName = name);
+              if (ctx.mounted) Navigator.of(ctx).pop();
+            },
+            child: Text("OK",
+                style: TextStyle(
+                    color: _colors.yellow,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0)),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildRatingCard() {
     final isDark = _isDark;
     return Stack(
@@ -535,6 +606,90 @@ class SettingsState extends State<Settings>
                                 if (_alertsUnread > 0) const SizedBox(width: 8),
                                 Icon(Icons.chevron_right, color: _colors.grey, size: 22),
                               ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  SizedBox(height: 16),
+                  // ── CUAC WRAPPED ─────────────────────────────────────────
+                  if (WrappedView.isAvailable()) ...[
+                    WrappedBanner(
+                      height: 58,
+                      showRibbons: true,
+                      onTap: () {
+                        Navigator.of(context).push(MaterialPageRoute(
+                          builder: (_) => const WrappedView(),
+                        ));
+                      },
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text('CUAC Wrapped ${DateTime.now().year}',
+                                style: const TextStyle(
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 18)),
+                            const Icon(Icons.chevron_right,
+                                color: Colors.white70, size: 22),
+                          ],
+                        ),
+                      ),
+                    ),
+                    SizedBox(height: 16),
+                  ],
+                  // ── NOME ─────────────────────────────────────────────────
+                  Material(
+                    color: _colors.transparent,
+                    child: InkWell(
+                      onTap: _showNameDialog,
+                      child: Container(
+                        decoration: BoxDecoration(
+                          color: _colors.palidwhitedark,
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                        padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              SafeMap.safe(_localization.translateMap("settings"),
+                                  ["your_name"]),
+                              style: TextStyle(
+                                  letterSpacing: 0,
+                                  color: _colors.font,
+                                  fontWeight: FontWeight.w600,
+                                  fontSize: 18),
+                            ),
+                            Flexible(
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Flexible(
+                                    child: Text(
+                                      _userName.isEmpty
+                                          ? SafeMap.safe(
+                                              _localization
+                                                  .translateMap("settings"),
+                                              ["name_empty"])
+                                          : _userName,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      textAlign: TextAlign.right,
+                                      style: TextStyle(
+                                          letterSpacing: 0,
+                                          color: _colors.fontGrey,
+                                          fontSize: 15),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Icon(Icons.chevron_right,
+                                      color: _colors.grey, size: 22),
+                                ],
+                              ),
                             ),
                           ],
                         ),
@@ -1008,7 +1163,7 @@ class SettingsState extends State<Settings>
                                   color: _colors.grey, size: 25.0)))),
                     ],
                   ),
-                  SizedBox(height: 32),
+                  SizedBox(height: 44),
                   Center(
                     child: Image.asset(
                       "assets/graphics/cuac-utilidade-publica.png",
@@ -1016,7 +1171,38 @@ class SettingsState extends State<Settings>
                       height: 120,
                     ),
                   ),
-                  SizedBox(height: 80)
+                  SizedBox(height: 20),
+                  Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(Icons.favorite,
+                                color: Color(0xFF1E88E5), size: 13),
+                            const SizedBox(width: 6),
+                            Text(
+                                SafeMap.safe(
+                                    _localization.translateMap("settings"),
+                                    ["designed_in"]),
+                                style: TextStyle(
+                                    letterSpacing: 0,
+                                    color: _colors.fontGrey,
+                                    fontWeight: FontWeight.w500,
+                                    fontSize: 12)),
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        Text(_appVersion.isEmpty ? '' : 'v$_appVersion',
+                            style: TextStyle(
+                                letterSpacing: 0,
+                                color: _colors.fontGrey.withValues(alpha: 0.7),
+                                fontSize: 11)),
+                      ],
+                    ),
+                  ),
+                  SizedBox(height: 28)
                 ]))));
   }
 

@@ -1,7 +1,7 @@
 name: cuacfm
 description: A radio station with radioco integration.
 
-version: 3.7.0+33
+version: 3.7.0+36
 
 environment:
   sdk: ">=3.6.0 <4.0.0"
@@ -19,6 +19,7 @@ dependencies:
   verbal_expressions: ^1.0.0
   just_audio: ^0.10.5
   audio_service: ^0.18.18
+  audio_session: ^0.1.25
   rxdart: ^0.28.0
   intl: ^0.20.2
   xml2json: ^6.2.3
@@ -64,6 +65,9 @@ flutter:
 
   uses-material-design: true
 
+  shaders:
+    - shaders/cuac_wrapped_bg.frag
+
   assets:
       - assets/graphics/icon_info.png
       - assets/graphics/play_podcast.png
@@ -75,6 +79,7 @@ flutter:
       - assets/graphics/cuac-icon-app.png
       - assets/graphics/cuac_music_cover.png
       - assets/graphics/default_programme_cover.png
+      - assets/graphics/wrapped/
       - assets/graphics/categories/tv.jpeg
       - assets/graphics/categories/news.jpeg
       - assets/graphics/categories/sports.jpeg

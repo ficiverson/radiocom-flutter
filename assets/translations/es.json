@@ -26,7 +26,9 @@
     "podcast_error" : "No podemos cargar los podcasts en este momento.",
     "podcast_retry" : "Inténtalo de nuevo dentro de un rato.",
     "categories" : "Categorías",
-    "see_all" : "Ver todos"
+    "see_all" : "Ver todos",
+    "read" : "Leer",
+    "latest_bulletins" : "Últimos boletines"
   },
   "podcast_controls" : {
     "msg" : "Streming en directo de la radio comunitaria de A Coruña. 103.4 FM. Para más información visita: www.cuacfm.org",
@@ -61,6 +63,10 @@
   "settings" : {
     "rating_title" : "¿Estás disfrutando de la app y de nuestras emisiones?",
     "rating_body" : "Por favor, considera valorarnos en la tienda de aplicaciones para que más gente descubra CUAC.",
+    "designed_in" : "Diseñada en A Coruña",
+    "your_name" : "Tu nombre",
+    "name_hint" : "¿Cómo te llamas?",
+    "name_empty" : "Sin definir",
     "station_section" : {
       "name" : "Sobre nosotros",
       "item1" : "Historia",

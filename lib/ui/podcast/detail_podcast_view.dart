@@ -106,9 +106,13 @@ class DetailPodcastState extends State<DetailPodcastPage>
                 PlayerView(
                   shouldShow: shouldShowPlayer,
                   isPlayingAudio: _presenter.currentPlayer.isPlaying(),
-                  onDetailClicked: () {
-                    _presenter.onPodcastControlsClicked(
+                  onDetailClicked: () async {
+                    await _presenter.onPodcastControlsClicked(
                         _presenter.currentPlayer.episode);
+                    _presenter.currentPlayer.onUpdate = () {
+                      if (mounted) setState(() {});
+                    };
+                    if (mounted) setState(() {});
                   },
                   onCloseClicked: () {
                     _presenter.currentPlayer.stop();

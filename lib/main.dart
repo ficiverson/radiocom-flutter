@@ -6,6 +6,7 @@ import 'package:cuacfm/translations/localizations.dart';
 import 'package:cuacfm/translations/localizations_delegate.dart';
 import 'package:cuacfm/ui/home/home_view.dart';
 import 'package:cuacfm/ui/onboarding/onboarding_view.dart';
+import 'package:cuacfm/utils/notification_subscription_contract.dart';
 import 'package:cuacfm/utils/radiocom_colors.dart';
 import 'package:cuacfm/utils/safe_map.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -20,6 +21,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:injector/injector.dart';
 import 'package:audio_service/audio_service.dart';
+import 'package:audio_session/audio_session.dart';
 import 'package:cuacfm/ui/player/cuac_audio_handler.dart';
 import 'package:just_audio/just_audio.dart';
 
@@ -53,6 +55,10 @@ void main() async {
   DependencyInjector().loadModules();
   await Firebase.initializeApp();
   FlutterError.onError = FirebaseCrashlytics.instance.recordFlutterFatalError;
+  WidgetsBinding.instance.platformDispatcher.onError = (error, stack) {
+    FirebaseCrashlytics.instance.recordError(error, stack, fatal: true);
+    return true;
+  };
   FirebaseMessaging.onBackgroundMessage(_firebaseMessagingBackgroundHandler);
   await FirebaseMessaging.instance.requestPermission();
   await Injector.appInstance.get<AlertsRepositoryContract>().migratePending();
@@ -80,6 +86,12 @@ void main() async {
 
   // Notificación cando a app estaba en segundo plano
   FirebaseMessaging.onMessageOpenedApp.listen(_handleNotificationTap);
+
+  final notificationSubscription =
+      Injector.appInstance.get<NotificationSubscriptionContract>();
+  notificationSubscription.resyncSubscriptions();
+  FirebaseMessaging.instance.onTokenRefresh
+      .listen((_) => notificationSubscription.resyncSubscriptions());
   //Setting SystmeUIMode
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge,
       overlays: [SystemUiOverlay.top, SystemUiOverlay.bottom]);
@@ -90,14 +102,17 @@ void main() async {
       androidNotificationChannelId: 'com.ryanheise.bg_demo.channel.audio',
       androidNotificationChannelName: 'CUAC FM',
       androidNotificationIcon: 'drawable/ic_notification',
-      androidNotificationOngoing: true,
-      androidStopForegroundOnPause: true,
+      androidNotificationOngoing: false,
+      androidStopForegroundOnPause: false,
       preloadArtwork: true,
       fastForwardInterval: Duration(seconds: 30),
       rewindInterval: Duration(seconds: 30),
     ),
   );
   Injector.appInstance.registerSingleton<CuacAudioHandler>(() => audioHandler);
+
+  final audioSession = await AudioSession.instance;
+  await audioSession.configure(const AudioSessionConfiguration.music());
 
   runApp(MyApp());
 }

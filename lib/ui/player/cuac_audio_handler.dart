@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:audio_service/audio_service.dart';
+import 'package:firebase_crashlytics/firebase_crashlytics.dart';
 import 'package:cuacfm/data/datasource/episode_progress_local_datasource_contract.dart';
 import 'package:cuacfm/domain/invoker/invoker.dart';
 import 'package:cuacfm/domain/repository/radiocom_repository_contract.dart';
@@ -39,6 +40,13 @@ class CuacAudioHandler extends BaseAudioHandler {
       'android.media.browse.CONTENT_STYLE_GROUP_TITLE_HINT';
   static const _csGridItem = 2;
   static const _csListItem = 1;
+
+  static const _completionStatus =
+      'androidx.media.utils.extras.COMPLETION_STATUS';
+  static const _completionPercentage =
+      'androidx.media.utils.extras.COMPLETION_PERCENTAGE';
+  static const _completionPartiallyPlayed = 1;
+  static const _completionFullyPlayed = 2;
 
   static const _monthsGl = [
     'xan', 'feb', 'mar', 'abr', 'mai', 'xuñ',
@@ -118,6 +126,8 @@ class CuacAudioHandler extends BaseAudioHandler {
         if (!_isLive) MediaAction.seek,
         if (!_isLive) MediaAction.seekForward,
         if (!_isLive) MediaAction.seekBackward,
+        if (!_isLive) MediaAction.rewind,
+        if (!_isLive) MediaAction.fastForward,
       },
       androidCompactActionIndices: _isLive ? const [0, 1] : const [0, 1, 2],
       processingState: const {
@@ -151,7 +161,9 @@ class CuacAudioHandler extends BaseAudioHandler {
         await player.resume();
         return;
       }
-    } catch (_) {}
+    } catch (e, st) {
+      _report(e, st, 'AA play()');
+    }
     await _player.play();
   }
 
@@ -159,7 +171,9 @@ class CuacAudioHandler extends BaseAudioHandler {
   Future<void> pause() async {
     try {
       Injector.appInstance.get<CurrentPlayerContract>().pause();
-    } catch (_) {}
+    } catch (e, st) {
+      _report(e, st, 'AA pause()');
+    }
     await _player.pause();
   }
 
@@ -167,7 +181,9 @@ class CuacAudioHandler extends BaseAudioHandler {
   Future<void> stop() async {
     try {
       Injector.appInstance.get<CurrentPlayerContract>().stop();
-    } catch (_) {}
+    } catch (e, st) {
+      _report(e, st, 'AA stop()');
+    }
     _allProgramsCacheTime = null; // invalidate on stop so next session fetches fresh
     await _player.stop();
     await super.stop();
@@ -181,6 +197,12 @@ class CuacAudioHandler extends BaseAudioHandler {
 
   @override
   Future<void> rewind() => _seekBy(-_seekStep);
+
+  @override
+  Future<void> skipToNext() => _seekBy(_seekStep);
+
+  @override
+  Future<void> skipToPrevious() => _seekBy(-_seekStep);
 
   Future<void> _seekBy(Duration offset) async {
     if (_isLive) return;
@@ -204,6 +226,10 @@ class CuacAudioHandler extends BaseAudioHandler {
   @override
   Future<List<MediaItem>> getChildren(String parentMediaId,
       [Map<String, dynamic>? options]) async {
+    try {
+      FirebaseCrashlytics.instance
+          .setCustomKey('aa_browse_parent', parentMediaId);
+    } catch (_) {}
     switch (parentMediaId) {
       case AudioService.browsableRootId:
         return [
@@ -245,7 +271,9 @@ class CuacAudioHandler extends BaseAudioHandler {
     try {
       final result = await _repository.getLiveBroadcast();
       if (result is Success) now = result.data;
-    } catch (_) {}
+    } catch (e, st) {
+      _report(e, st, 'AA _homeChildren getLiveBroadcast');
+    }
     _liveNow = now ?? Now.mock();
     final items = <MediaItem>[
       MediaItem(
@@ -276,7 +304,9 @@ class CuacAudioHandler extends BaseAudioHandler {
     try {
       store =
           Injector.appInstance.get<EpisodeProgressLocalDataSourceContract>();
-    } catch (_) {}
+    } catch (e, st) {
+      _report(e, st, 'AA _continueChildren store');
+    }
     if (store == null) return [];
     final entries = store.getAll().entries.where((e) {
       final m = e.value;
@@ -294,29 +324,17 @@ class CuacAudioHandler extends BaseAudioHandler {
     return entries.take(2).map((e) {
       _continueByAudio[e.key] = e.value;
       final m = e.value;
-      final pos = (m['position'] as num?)?.toInt() ?? 0;
       final program = m['programName'] as String? ?? 'CUAC FM';
       return MediaItem(
         id: 'cont|${e.key}',
         title: m['title'] as String? ?? '',
-        artist: '$program · ${_formatPos(pos)}',
+        artist: _withLabel(program, _progressLabel(e.key)),
         artUri: _artUri(m['logoUrl'] as String? ?? ''),
-        extras: _group('Seguir escoitando'),
+        extras: _progressExtras(e.key, _group('Seguir escoitando')),
       );
     }).toList();
   }
 
-  String _formatPos(int seconds) {
-    final h = seconds ~/ 3600;
-    final m = (seconds % 3600) ~/ 60;
-    final s = seconds % 60;
-    final ss = s.toString().padLeft(2, '0');
-    if (h > 0) {
-      final mm = m.toString().padLeft(2, '0');
-      return '$h:$mm:$ss';
-    }
-    return '$m:$ss';
-  }
 
   Future<List<MediaItem>> _recentChildren() async {
     final formatter = DateFormat('dd/MM/yyyy');
@@ -329,7 +347,9 @@ class CuacAudioHandler extends BaseAudioHandler {
       if (result is Success) {
         timetable = List<TimeTable>.from(result.data ?? []);
       }
-    } catch (_) {}
+    } catch (e, st) {
+      _report(e, st, 'AA _recentChildren getTimetableData');
+    }
     final finished = timetable
         .where((e) =>
             e.type != 'S' && e.end.isBefore(nowDate) && e.rssUrl.isNotEmpty)
@@ -338,7 +358,7 @@ class CuacAudioHandler extends BaseAudioHandler {
     final seen = <String>{};
     final recent = finished.where((e) => seen.add(e.name)).take(20).toList();
     _recentByKey.clear();
-    return recent.map((e) {
+    final recentItems = recent.map((e) {
       final key = 'recent|${e.rssUrl}|${e.start.millisecondsSinceEpoch}';
       _recentByKey[key] = e;
       return MediaItem(
@@ -346,6 +366,39 @@ class CuacAudioHandler extends BaseAudioHandler {
         title: e.name,
         artist: '${e.start.day} ${_monthsGl[e.start.month - 1]}',
         artUri: _artUri(e.logoUrl),
+        extras: _group('Últimos episodios'),
+      );
+    }).toList();
+    final items = await _noticiasBulletins();
+    items.addAll(recentItems);
+    return items;
+  }
+
+  Future<List<MediaItem>> _noticiasBulletins() async {
+    Program? found;
+    for (final p in await _allPrograms()) {
+      final url = p.rssUrl.toLowerCase();
+      final name = p.name.toLowerCase();
+      if (url.contains('noticias-de-coruna') ||
+          (name.contains('noticias') && name.contains('coru'))) {
+        found = p;
+        break;
+      }
+    }
+    if (found == null || found.rssUrl.isEmpty) return [];
+    final program = found;
+    _favoriteByRss[program.rssUrl] = program;
+    final episodes = await _episodesFor(program.rssUrl);
+    if (episodes.isEmpty) return [];
+    final sorted = List<Episode>.from(episodes)
+      ..sort((a, b) => b.pubDate.compareTo(a.pubDate));
+    return sorted.take(4).map((ep) {
+      return MediaItem(
+        id: 'ep|${program.rssUrl}|${ep.audio}',
+        title: ep.title,
+        artist: '${ep.pubDate.day} ${_monthsGl[ep.pubDate.month - 1]}',
+        artUri: _artUri(program.logoUrl),
+        extras: _progressExtras(ep.audio, _group('Noticias da Coruña')),
       );
     }).toList();
   }
@@ -386,8 +439,9 @@ class CuacAudioHandler extends BaseAudioHandler {
       return MediaItem(
         id: 'ep|$rssUrl|${ep.audio}',
         title: ep.title,
-        artist: program?.name ?? 'CUAC FM',
+        artist: _withLabel(program?.name ?? 'CUAC FM', _progressLabel(ep.audio)),
         artUri: _artUri(program?.logoUrl ?? ''),
+        extras: _progressExtras(ep.audio),
       );
     }).toList();
   }
@@ -412,8 +466,10 @@ class CuacAudioHandler extends BaseAudioHandler {
         return MediaItem(
           id: 'pl|${item['audio']}',
           title: item['title'] ?? '',
-          artist: item['programName'] ?? 'CUAC FM',
+          artist: _withLabel(item['programName'] ?? 'CUAC FM',
+              _progressLabel(item['audio'] as String? ?? '')),
           artUri: _artUri(fresh),
+          extras: _progressExtras(item['audio'] as String? ?? ''),
         );
       }),
     ];
@@ -447,7 +503,9 @@ class CuacAudioHandler extends BaseAudioHandler {
       if (result is Success) {
         episodes = List<Episode>.from(result.data ?? []);
       }
-    } catch (_) {}
+    } catch (e, st) {
+      _report(e, st, 'AA _episodesFor getEpisodes');
+    }
     if (_episodesByRss.length >= _episodeCacheMax) {
       _episodesByRss.remove(_episodesByRss.keys.first);
     }
@@ -613,7 +671,9 @@ class CuacAudioHandler extends BaseAudioHandler {
         _allProgramsCache = List<Program>.from(result.data ?? []);
         _allProgramsCacheTime = now;
       }
-    } catch (_) {}
+    } catch (e, st) {
+      _report(e, st, 'AA _allPrograms getAllPodcasts');
+    }
     return _allProgramsCache;
   }
 
@@ -717,7 +777,9 @@ class CuacAudioHandler extends BaseAudioHandler {
       try {
         final result = await _repository.getLiveBroadcast();
         if (result is Success) now = result.data;
-      } catch (_) {}
+      } catch (e, st) {
+        _report(e, st, 'AA _playLive getLiveBroadcast');
+      }
       now ??= Now.mock();
       _liveNow = now;
     }
@@ -746,6 +808,69 @@ class CuacAudioHandler extends BaseAudioHandler {
     }
   }
 
+  Map<String, dynamic> _progressExtras(String audioId,
+      [Map<String, dynamic>? base]) {
+    final extras = <String, dynamic>{};
+    if (base != null) extras.addAll(base);
+    if (audioId.isEmpty) return extras;
+    try {
+      final store =
+          Injector.appInstance.get<EpisodeProgressLocalDataSourceContract>();
+      final progress = store.getProgress(audioId);
+      if (progress == null) return extras;
+      final pos = (progress['position'] as num?)?.toInt() ?? 0;
+      final dur = (progress['duration'] as num?)?.toInt() ?? 0;
+      if (progress['completed'] == true) {
+        extras[_completionStatus] = _completionFullyPlayed;
+      } else if (pos > 0 && dur > 0) {
+        extras[_completionStatus] = _completionPartiallyPlayed;
+        extras[_completionPercentage] = (pos / dur).clamp(0.0, 1.0);
+      }
+    } catch (e, st) {
+      _report(e, st, 'AA _progressExtras');
+    }
+    return extras;
+  }
+
+  String? _progressLabel(String audioId) {
+    if (audioId.isEmpty) return null;
+    try {
+      final store =
+          Injector.appInstance.get<EpisodeProgressLocalDataSourceContract>();
+      final progress = store.getProgress(audioId);
+      if (progress == null) return null;
+      if (progress['completed'] == true) return 'Escoitado';
+      final pos = (progress['position'] as num?)?.toInt() ?? 0;
+      final dur = (progress['duration'] as num?)?.toInt() ?? 0;
+      if (pos > 0 && dur > 0 && pos < dur) {
+        return 'Restante: ${_formatRemaining(dur - pos)}';
+      }
+    } catch (e, st) {
+      _report(e, st, 'AA _progressLabel');
+    }
+    return null;
+  }
+
+  String _formatRemaining(int seconds) {
+    final totalMin = (seconds / 60).ceil();
+    if (totalMin < 1) return '<1 min';
+    if (totalMin < 60) return '$totalMin min';
+    final h = totalMin ~/ 60;
+    final m = totalMin % 60;
+    return m == 0 ? '$h h' : '$h h $m min';
+  }
+
+  String _withLabel(String base, String? label) =>
+      label == null ? base : '$base · $label';
+
+  void _report(Object error, StackTrace stack, String reason) {
+    try {
+      final crashlytics = FirebaseCrashlytics.instance;
+      crashlytics.setCustomKey('source', 'android_auto_handler');
+      crashlytics.recordError(error, stack, reason: reason, fatal: false);
+    } catch (_) {}
+  }
+
   Map<String, dynamic> _gridStyle() => {
         _csBrowsableHint: _csGridItem,
         _csPlayableHint: _csGridItem,
@@ -770,11 +895,15 @@ class CuacAudioHandler extends BaseAudioHandler {
     try {
       final result = await _repository.getAllPodcasts();
       if (result is Success) programs = List<Program>.from(result.data ?? []);
-    } catch (_) {}
+    } catch (e, st) {
+      _report(e, st, 'AA _discoverPrograms getAllPodcasts');
+    }
     Box? cache;
     try {
       cache = Hive.box('episodes_cache');
-    } catch (_) {}
+    } catch (e, st) {
+      _report(e, st, 'AA _discoverPrograms episodes_cache');
+    }
     final withEpisodes = programs
         .where((p) => p.rssUrl.isNotEmpty && cache?.get(p.rssUrl) == true)
         .toList();
