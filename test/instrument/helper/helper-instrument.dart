@@ -305,6 +305,7 @@ Future<Directory> setupHiveForTest() async {
   await Hive.openBox('favourites');
   await Hive.openBox('episodes_cache');
   await Hive.openBox('alerts');
+  await Hive.openBox('aa_cache');
   await Hive.openBox('wrapped_${DateTime.now().year}');
   return tempDir;
 }

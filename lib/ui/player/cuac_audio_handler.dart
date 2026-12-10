@@ -12,6 +12,7 @@ import 'package:cuacfm/models/episode.dart';
 import 'package:cuacfm/models/now.dart';
 import 'package:cuacfm/models/program.dart';
 import 'package:cuacfm/models/time_table.dart';
+import 'package:cuacfm/ui/player/android_auto_disk_cache.dart';
 import 'package:cuacfm/ui/player/current_player.dart';
 import 'package:hive/hive.dart';
 import 'package:injector/injector.dart';
@@ -94,6 +95,7 @@ class CuacAudioHandler extends BaseAudioHandler {
   List<MediaItem> _recentItems = [];
   List<MediaItem> _bulletinItems = [];
   Future<void>? _programsWarm;
+  bool _liveReal = false; // _liveNow vén da rede/disco (non é o mock)
   final Set<String> _tabsWaitingForPrograms = {};
 
   bool _wasPlaying = false;
@@ -122,6 +124,7 @@ class CuacAudioHandler extends BaseAudioHandler {
         mediaItem.add(item.copyWith(duration: duration));
       }
     });
+    _restoreFromDisk();
   }
 
   void setNowPlaying(MediaItem item, {required bool isLive}) {
@@ -397,6 +400,7 @@ class CuacAudioHandler extends BaseAudioHandler {
           await _repository.getLiveBroadcast().timeout(_phaseTimeout);
       if (result is Success && result.data != null) {
         _liveNow = result.data;
+        _liveReal = true;
         ok = true;
       }
     } catch (e, st) {
@@ -404,6 +408,7 @@ class CuacAudioHandler extends BaseAudioHandler {
     }
     _liveNow ??= Now.mock();
     _publish(_tabLive, _provisionalHome());
+    if (ok) _persistHome();
 
     try {
       final programs = await _discoverPrograms().timeout(_phaseTimeout);
@@ -419,6 +424,7 @@ class CuacAudioHandler extends BaseAudioHandler {
           );
         }).toList();
         _publish(_tabLive, _provisionalHome());
+        _persistHome();
       }
     } catch (e, st) {
       _report(e, st, 'AA _refreshHome discover');
@@ -472,6 +478,154 @@ class CuacAudioHandler extends BaseAudioHandler {
     }).toList();
   }
 
+
+  // ── Caché en disco ────────────────────────────────────────────────────────
+  static const _diskHome = 'home';
+  static const _diskRecent = 'recent';
+  static const _groupDiscover = 'Descubre podcasts';
+  static const _groupRecent = 'Últimos episodios';
+  static const _groupNews = 'Noticias da Coruña';
+
+  Map<String, dynamic> _itemToMap(MediaItem i, String group) => {
+        'id': i.id,
+        'title': i.title,
+        'artist': i.artist,
+        'art': i.artUri?.toString(),
+        'group': group,
+      };
+
+  MediaItem _itemFromMap(Map<String, dynamic> m) {
+    final id = m['id'] as String;
+    final group = m['group'] as String?;
+    var extras = group == null ? <String, dynamic>{} : _group(group);
+    if (id.startsWith('ep|')) {
+      final sep = id.indexOf('|', 3);
+      if (sep > 0) extras = _progressExtras(id.substring(sep + 1), extras);
+    }
+    final art = m['art'] as String?;
+    return MediaItem(
+      id: id,
+      title: m['title'] as String? ?? '',
+      artist: m['artist'] as String?,
+      artUri: art == null ? null : Uri.tryParse(art),
+      playable: !id.startsWith('fav|'),
+      extras: extras,
+    );
+  }
+
+  String? _rssOf(String id) {
+    if (id.startsWith('fav|')) return id.substring(4);
+    if (id.startsWith('ep|')) {
+      final sep = id.indexOf('|', 3);
+      return sep > 0 ? id.substring(3, sep) : null;
+    }
+    return null;
+  }
+
+  /// Programas necesarios para reproducir os ítems restaurados.
+  List<Map<String, dynamic>> _programMaps(Iterable<MediaItem> items) {
+    final seen = <String>{};
+    final out = <Map<String, dynamic>>[];
+    for (final i in items) {
+      final rss = _rssOf(i.id);
+      if (rss == null) continue;
+      final p = _favoriteByRss[rss];
+      if (p != null && seen.add(rss)) out.add(p.toMap());
+    }
+    return out;
+  }
+
+  void _persistHome() {
+    final now = _liveNow;
+    if (now == null || !_liveReal) return;
+    AndroidAutoDiskCache.write(_diskHome, {
+      'live': {
+        'name': now.name,
+        'description': now.description,
+        'programme_url': now.programmeUrl,
+        'logo_url': now.logoUrl,
+        'rss_url': now.rssUrl,
+      },
+      'discover': _discoverItems.map((i) => _itemToMap(i, _groupDiscover)).toList(),
+      'programs': _programMaps(_discoverItems),
+    });
+  }
+
+  void _persistRecent() {
+    AndroidAutoDiskCache.write(_diskRecent, {
+      'recent': _recentItems.map((i) => _itemToMap(i, _groupRecent)).toList(),
+      'timetable': _recentByKey.values
+          .map((t) => {
+                'name': t.name,
+                'rssUrl': t.rssUrl,
+                'logoUrl': t.logoUrl,
+                'start': t.start.millisecondsSinceEpoch,
+                'end': t.end.millisecondsSinceEpoch,
+              })
+          .toList(),
+      'bulletins': _bulletinItems.map((i) => _itemToMap(i, _groupNews)).toList(),
+      'programs': _programMaps(_bulletinItems),
+    });
+  }
+
+  List<MediaItem> _itemsFrom(dynamic raw) {
+    if (raw is! List) return [];
+    return raw
+        .map((e) => _itemFromMap(Map<String, dynamic>.from(e as Map)))
+        .toList();
+  }
+
+  void _restorePrograms(dynamic raw) {
+    if (raw is! List) return;
+    for (final e in raw) {
+      final p = Program.fromFavorite(Map<String, dynamic>.from(e as Map));
+      if (p.rssUrl.isNotEmpty) _favoriteByRss[p.rssUrl] = p;
+    }
+  }
+
+  void _restoreTimetable(dynamic raw) {
+    if (raw is! List) return;
+    for (final e in raw) {
+      final m = Map<String, dynamic>.from(e as Map);
+      final start = DateTime.fromMillisecondsSinceEpoch(m['start'] as int);
+      final end = DateTime.fromMillisecondsSinceEpoch(m['end'] as int);
+      final t = TimeTable.fromInstance({
+        'name': m['name'],
+        'description': '',
+        'start': start.toUtc().toIso8601String(),
+        'end': end.toUtc().toIso8601String(),
+        'type': 'B',
+        'logo_url': m['logoUrl'],
+        'rss_url': m['rssUrl'],
+      });
+      _recentByKey['recent|${t.rssUrl}|${t.start.millisecondsSinceEpoch}'] = t;
+    }
+  }
+
+  /// Restaura o último contido bo para arrancar sen rede cun coche non baleiro.
+  void _restoreFromDisk() {
+    try {
+      final home = AndroidAutoDiskCache.read(_diskHome);
+      if (home != null) {
+        final live = home['live'];
+        if (live is Map) {
+          _liveNow = Now.fromInstance(Map<String, dynamic>.from(live));
+          _liveReal = true;
+        }
+        _restorePrograms(home['programs']);
+        _discoverItems = _itemsFrom(home['discover']);
+      }
+      final recent = AndroidAutoDiskCache.read(_diskRecent);
+      if (recent != null) {
+        _recentItems = _itemsFrom(recent['recent']);
+        _bulletinItems = _itemsFrom(recent['bulletins']);
+        _restorePrograms(recent['programs']);
+        _restoreTimetable(recent['timetable']);
+      }
+    } catch (e, st) {
+      _report(e, st, 'AA _restoreFromDisk');
+    }
+  }
 
   // ── Cascada: Recentes ─────────────────────────────────────────────────────
 
@@ -540,6 +694,7 @@ class CuacAudioHandler extends BaseAudioHandler {
       _report(e, st, 'AA _refreshRecent getTimetableData');
     }
     _publishRecent(loadFailed: !ok);
+    if (ok) _persistRecent();
 
     // Fase 2 (opcional): se falla ou tarda, mantense o que xa había.
     try {
@@ -548,6 +703,7 @@ class CuacAudioHandler extends BaseAudioHandler {
       if (bulletins.isNotEmpty) {
         _bulletinItems = bulletins;
         _publishRecent(loadFailed: !ok);
+        if (ok) _persistRecent();
       }
     } catch (e, st) {
       _report(e, st, 'AA _refreshRecent noticiasBulletins');

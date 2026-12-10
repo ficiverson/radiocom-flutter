@@ -115,12 +115,14 @@ class SimpleClient {
         xml2json.parse(response.body);
         var resultDecode = json.decode(xml2json.toGData());
         if (resultDecode.containsKey("rss")) {
-          if(resultDecode["rss"]["channel"]["item"] is List){
-            respBody = resultDecode["rss"]["channel"]["item"];
+          final items = resultDecode["rss"]["channel"]["item"];
+          if (items is List) {
+            respBody = items;
+          } else if (items == null) {
+            // Feed sen episodios: lista baleira (antes [null] e rompía o parseo).
+            respBody = [];
           } else {
-            List tempList = [];
-            tempList.add(resultDecode["rss"]["channel"]["item"]);
-            respBody = tempList;
+            respBody = [items];
           }
         }
       } else if (responseType == HTTPResponseType.HTML) {

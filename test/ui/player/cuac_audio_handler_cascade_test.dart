@@ -165,6 +165,7 @@ void main() {
 
   setUp(() async {
     await Hive.box('episodes_cache').clear();
+    await Hive.box('aa_cache').clear();
     repo = _FakeRepo();
     favorites = MockFavoritesRepository();
     playlist = MockPlaylistRepository();
@@ -423,6 +424,111 @@ void main() {
 
       expect(notifications, greaterThan(baseline));
       expect(repo.programCalls, greaterThanOrEqualTo(1));
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  group('Caché en disco', () {
+    late _FakeAudioPlayer secondPlayer;
+
+    setUp(() => secondPlayer = _FakeAudioPlayer());
+    tearDown(() => secondPlayer.fakeClose());
+
+    test('Inicio restaura o último contido real sen rede', () async {
+      await Hive.box('episodes_cache').put('http://feed', true);
+      await handler.getChildren('tab_live');
+      await handler.pendingRefresh('tab_live');
+
+      // "Reinicio" da app: novo handler, a rede non responde.
+      repo.live = () => Completer<Result<Now>>().future;
+      final restarted = CuacAudioHandler(secondPlayer);
+      final items = await restarted
+          .getChildren('tab_live')
+          .timeout(const Duration(seconds: 1));
+
+      expect(items.first.title, NowInstrument.givenANow().name,
+          reason: 'directo real do disco, non o mock');
+      expect(_ids(items), contains('fav|http://feed'));
+    });
+
+    test('Recentes restaura os episodios sen rede', () async {
+      await handler.getChildren('tab_recent');
+      await handler.pendingRefresh('tab_recent');
+
+      repo.timetable = () => Completer<Result<List<TimeTable>>>().future;
+      final restarted = CuacAudioHandler(secondPlayer);
+      final items = await restarted
+          .getChildren('tab_recent')
+          .timeout(const Duration(seconds: 1));
+
+      expect(items.any((i) => i.id.startsWith('recent|')), isTrue);
+      expect(items.any((i) => i.id.startsWith('ph|')), isFalse);
+    });
+
+    test('un episodio restaurado de Recentes pode reproducirse', () async {
+      await handler.getChildren('tab_recent');
+      await handler.pendingRefresh('tab_recent');
+      final saved = (await handler.getChildren('tab_recent'))
+          .firstWhere((i) => i.id.startsWith('recent|'));
+
+      final restarted = CuacAudioHandler(secondPlayer);
+      repo.episodes =
+          () async => Success(<Episode>[], Status.ok); // sen episodios: sen efecto
+      await restarted.playFromMediaId(saved.id); // non debe lanzar
+
+      expect(secondPlayer.playCalls, 0);
+    });
+
+    test('datos corruptos no disco ignóranse (arranca co mock)', () async {
+      await Hive.box('aa_cache').put('home', 'lixo');
+      await Hive.box('aa_cache').put('recent', {'savedAt': 'non-é-un-int'});
+      repo.live = () => Completer<Result<Now>>().future;
+
+      final restarted = CuacAudioHandler(secondPlayer);
+      final home = await restarted.getChildren('tab_live');
+      final recent = await restarted.getChildren('tab_recent');
+
+      expect(home.first.title, Now.mock().name);
+      expect(recent.single.id, startsWith('ph|'));
+    });
+
+    test('datos caducados (máis de 7 días) ignóranse', () async {
+      final old = DateTime.now()
+          .subtract(const Duration(days: 8))
+          .millisecondsSinceEpoch;
+      await Hive.box('aa_cache').put('home', {
+        'savedAt': old,
+        'live': {
+          'name': 'Vello',
+          'description': '',
+          'programme_url': '',
+          'logo_url': '',
+          'rss_url': '',
+        },
+      });
+      repo.live = () => Completer<Result<Now>>().future;
+
+      final restarted = CuacAudioHandler(secondPlayer);
+      final home = await restarted.getChildren('tab_live');
+
+      expect(home.first.title, Now.mock().name);
+    });
+
+    test('se a fase 1 falla non se sobrescribe o disco co mock', () async {
+      await handler.getChildren('tab_live');
+      await handler.pendingRefresh('tab_live'); // garda "Spoiler"
+
+      final failing = _FakeRepo()..live = () async => throw Exception('net');
+      Injector.appInstance.registerDependency<CuacRepositoryContract>(
+          () => failing,
+          override: true);
+      final restarted = CuacAudioHandler(secondPlayer);
+      await restarted.getChildren('tab_live');
+      await restarted.pendingRefresh('tab_live');
+
+      final third = CuacAudioHandler(_FakeAudioPlayer());
+      final items = await third.getChildren('tab_live');
+      expect(items.first.title, NowInstrument.givenANow().name);
     });
   });
 

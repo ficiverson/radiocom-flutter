@@ -48,6 +48,10 @@ void main() async {
   await Hive.openBox('alerts');
   await Hive.openBox('episode_progress');
   await Hive.openBox('wrapped_${DateTime.now().year}');
+  try {
+    // Caché de Android Auto: opcional, nunca debe impedir o arranque.
+    await Hive.openBox('aa_cache');
+  } catch (_) {}
   if (DateTime.now().month == 2) await WrappedLocalDataSource.cleanOldData();
 
   ErrorWidget.builder =
