@@ -67,7 +67,7 @@ class _EpisodeDetailState extends State<EpisodeDetail>
     super.initState();
     if (Platform.isAndroid) {
       MethodChannel('cuacfm.flutter.io/changeScreen').invokeMethod(
-          'changeScreen', {"currentScreen": "episode_detail", "close": false});
+          'changeScreen', {"currentScreen": "episode_detail", "close": false}).catchError((_) => null);
     }
     _localization = Injector.appInstance.get<CuacLocalization>();
     FirebaseAnalytics.instance.logEvent(

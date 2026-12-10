@@ -125,7 +125,7 @@ class NewDetailState extends State<NewDetail>
     super.initState();
     if (Platform.isAndroid) {
       MethodChannel('cuacfm.flutter.io/changeScreen').invokeMethod(
-          'changeScreen', {"currentScreen": "new_detail", "close": false});
+          'changeScreen', {"currentScreen": "new_detail", "close": false}).catchError((_) => null);
     }
     _presenter = Injector.appInstance.get<NewDetailPresenter>();
     shouldShowPlayer = _presenter.currentPlayer.isPlaying() || _presenter.currentPlayer.isPaused();

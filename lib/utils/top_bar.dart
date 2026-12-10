@@ -89,7 +89,7 @@ class TopBarState extends State<TopBar> {
                   if (Platform.isAndroid) {
                     MethodChannel('cuacfm.flutter.io/changeScreen')
                         .invokeMethod('changeScreen',
-                            {"currentScreen": screenName, "close": true});
+                            {"currentScreen": screenName, "close": true}).catchError((_) => null);
                   }
                   if (widget.isSearch) {
                     if (Navigator.of(context).canPop()) {
