@@ -154,6 +154,8 @@ void main() {
     TestWidgetsFlutterBinding.ensureInitialized();
     hiveDir = await setupHiveForTest();
     DependencyInjector().loadModules();
+    // Program.fromInstance (usado polos fixtures) le CuacLocalization.
+    mockTranslationsWithLocale();
   });
 
   tearDownAll(() async {

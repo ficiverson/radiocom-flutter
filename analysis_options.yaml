@@ -1,0 +1,5 @@
+analyzer:
+  exclude:
+    # Código de terceros descargado por Xcode/SwiftPM y artefactos de build:
+    # no es código del proyecto y falla al analizarse fuera de su paquete.
+    - build/**
