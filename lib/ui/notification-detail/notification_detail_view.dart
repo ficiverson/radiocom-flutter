@@ -44,7 +44,7 @@ class _NotificationDetailPageState extends State<NotificationDetailPage> {
     if (Platform.isAndroid) {
       MethodChannel('cuacfm.flutter.io/changeScreen').invokeMethod(
           'changeScreen',
-          {"currentScreen": "notification_detail", "close": false});
+          {"currentScreen": "notification_detail", "close": false}).catchError((_) => null);
     }
     _colors = Injector.appInstance.get<RadiocomColorsConract>();
     _localization = Injector.appInstance.get<CuacLocalization>();

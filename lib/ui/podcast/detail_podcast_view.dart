@@ -164,7 +164,7 @@ class DetailPodcastState extends State<DetailPodcastPage>
     super.initState();
     if (Platform.isAndroid) {
       MethodChannel('cuacfm.flutter.io/changeScreen').invokeMethod(
-          'changeScreen', {"currentScreen": "podcast_detail", "close": false});
+          'changeScreen', {"currentScreen": "podcast_detail", "close": false}).catchError((_) => null);
     }
     _localization = Injector.appInstance.get<CuacLocalization>();
     _program = widget.program;

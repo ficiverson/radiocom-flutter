@@ -128,7 +128,7 @@ class TimetableState extends State<Timetable>
     super.initState();
     if (Platform.isAndroid) {
       MethodChannel('cuacfm.flutter.io/changeScreen').invokeMethod(
-          'changeScreen', {"currentScreen": "timetable", "close": false});
+          'changeScreen', {"currentScreen": "timetable", "close": false}).catchError((_) => null);
     }
     _localization = Injector.appInstance.get<CuacLocalization>();
     _presenter = Injector.appInstance.get<TimeTablePresenter>();

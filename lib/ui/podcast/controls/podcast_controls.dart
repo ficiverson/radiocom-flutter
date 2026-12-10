@@ -109,7 +109,7 @@ class PodcastControlsState extends State<PodcastControls>
     if (Platform.isAndroid) {
       MethodChannel('cuacfm.flutter.io/changeScreen').invokeMethod(
           'changeScreen',
-          {"currentScreen": "podcast-controls", "close": false});
+          {"currentScreen": "podcast-controls", "close": false}).catchError((_) => null);
     }
     _localization = Injector.appInstance.get<CuacLocalization>();
     _presenter = Injector.appInstance.get<PodcastControlsPresenter>();

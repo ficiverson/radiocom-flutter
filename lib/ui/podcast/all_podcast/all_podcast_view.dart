@@ -143,7 +143,7 @@ class AllPodcastState extends State<AllPodcast>
     super.initState();
     if (Platform.isAndroid) {
       MethodChannel('cuacfm.flutter.io/changeScreen').invokeMethod(
-          'changeScreen', {"currentScreen": "all_podcast", "close": false});
+          'changeScreen', {"currentScreen": "all_podcast", "close": false}).catchError((_) => null);
     }
     _localization = Injector.appInstance.get<CuacLocalization>();
     _presenter = Injector.appInstance.get<AllPodcastPresenter>();

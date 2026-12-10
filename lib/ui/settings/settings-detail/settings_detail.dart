@@ -105,7 +105,7 @@ class SettingsDetailState extends State<SettingsDetail>
     super.initState();
     if (Platform.isAndroid) {
       MethodChannel('cuacfm.flutter.io/changeScreen').invokeMethod(
-          'changeScreen', {"currentScreen": "settings_detail", "close": false});
+          'changeScreen', {"currentScreen": "settings_detail", "close": false}).catchError((_) => null);
     }
     _localization = Injector.appInstance.get<CuacLocalization>();
     _presenter = Injector.appInstance.get<SettingsDetailPresenter>();

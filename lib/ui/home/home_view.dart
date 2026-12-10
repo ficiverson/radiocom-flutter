@@ -320,7 +320,7 @@ class MyHomePageState extends State<MyHomePage>
    if (!Foundation.kIsWeb && Platform.isAndroid) {
   MethodChannel(
     'cuacfm.flutter.io/changeScreen',
-  ).invokeMethod('changeScreen', {"currentScreen": "main", "close": false});
+  ).invokeMethod('changeScreen', {"currentScreen": "main", "close": false}).catchError((_) => null);
 }
     _presenter = Injector.appInstance.get<HomePresenter>();
     _loadUserName();

@@ -59,6 +59,25 @@ void main() async {
     FirebaseCrashlytics.instance.recordError(error, stack, fatal: true);
     return true;
   };
+
+  final audioHandler = await AudioService.init(
+    builder: () => CuacAudioHandler(Injector.appInstance.get<AudioPlayer>()),
+    config: const AudioServiceConfig(
+      androidNotificationChannelId: 'com.ryanheise.bg_demo.channel.audio',
+      androidNotificationChannelName: 'CUAC FM',
+      androidNotificationIcon: 'drawable/ic_notification',
+      androidNotificationOngoing: true,
+      androidStopForegroundOnPause: true,
+      preloadArtwork: true,
+      fastForwardInterval: Duration(seconds: 30),
+      rewindInterval: Duration(seconds: 30),
+    ),
+  );
+  Injector.appInstance.registerSingleton<CuacAudioHandler>(() => audioHandler);
+
+  final audioSession = await AudioSession.instance;
+  await audioSession.configure(const AudioSessionConfiguration.music());
+
   FirebaseMessaging.onBackgroundMessage(_firebaseMessagingBackgroundHandler);
   await FirebaseMessaging.instance.requestPermission();
   await Injector.appInstance.get<AlertsRepositoryContract>().migratePending();
@@ -95,24 +114,6 @@ void main() async {
   //Setting SystmeUIMode
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge,
       overlays: [SystemUiOverlay.top, SystemUiOverlay.bottom]);
-
-  final audioHandler = await AudioService.init(
-    builder: () => CuacAudioHandler(Injector.appInstance.get<AudioPlayer>()),
-    config: const AudioServiceConfig(
-      androidNotificationChannelId: 'com.ryanheise.bg_demo.channel.audio',
-      androidNotificationChannelName: 'CUAC FM',
-      androidNotificationIcon: 'drawable/ic_notification',
-      androidNotificationOngoing: false,
-      androidStopForegroundOnPause: false,
-      preloadArtwork: true,
-      fastForwardInterval: Duration(seconds: 30),
-      rewindInterval: Duration(seconds: 30),
-    ),
-  );
-  Injector.appInstance.registerSingleton<CuacAudioHandler>(() => audioHandler);
-
-  final audioSession = await AudioSession.instance;
-  await audioSession.configure(const AudioSessionConfiguration.music());
 
   runApp(MyApp());
 }

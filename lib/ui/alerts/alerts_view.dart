@@ -47,7 +47,7 @@ class _AlertsPageState extends State<AlertsPage>
     super.initState();
     if (Platform.isAndroid) {
       MethodChannel('cuacfm.flutter.io/changeScreen')
-          .invokeMethod('changeScreen', {"currentScreen": "alerts", "close": false});
+          .invokeMethod('changeScreen', {"currentScreen": "alerts", "close": false}).catchError((_) => null);
     }
     _colors = Injector.appInstance.get<RadiocomColorsConract>();
     _localization = Injector.appInstance.get<CuacLocalization>();

@@ -20,8 +20,8 @@ android {
         applicationId "com.app.cuacfm.radio.coruna"
         minSdkVersion flutter.minSdkVersion
         targetSdkVersion 36
-        versionCode 36
-        versionName "3.7.0"
+        versionCode 37
+        versionName "3.7.1"
         multiDexEnabled true
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
     }
