@@ -79,6 +79,23 @@ class CuacAudioHandler extends BaseAudioHandler {
   final Map<String, Map<String, dynamic>> _continueByAudio = {};
   final Map<String, BehaviorSubject<Map<String, dynamic>>> _childrenSubjects =
       {};
+  // ── Carga en cascada (Android Auto) ─────────────────────────────────────
+  // getChildren responde siempre ao instante con caché/datos provisionais; a
+  // rede execútase en fases en segundo plano e avísase á pestaña ao rematar.
+  static const _tabTtl = Duration(minutes: 5);
+  static const _phaseTimeout = Duration(seconds: 6);
+  static const _bulletinsTimeout = Duration(seconds: 5);
+  static const _placeholderPrefix = 'ph|';
+
+  final Map<String, List<MediaItem>> _tabCache = {};
+  final Map<String, DateTime> _tabLoadedAt = {};
+  final Map<String, Future<void>> _tabRefreshing = {};
+  List<MediaItem> _discoverItems = [];
+  List<MediaItem> _recentItems = [];
+  List<MediaItem> _bulletinItems = [];
+  Future<void>? _programsWarm;
+  final Set<String> _tabsWaitingForPrograms = {};
+
   bool _wasPlaying = false;
   List<Map<String, dynamic>> _playlistItems = [];
   List<Program> _allProgramsCache = [];
@@ -185,6 +202,7 @@ class CuacAudioHandler extends BaseAudioHandler {
       _report(e, st, 'AA stop()');
     }
     _allProgramsCacheTime = null; // invalidate on stop so next session fetches fresh
+    _tabLoadedAt.clear(); // pestañas: refrescar na seguinte consulta
     await _player.stop();
     await super.stop();
   }
@@ -220,8 +238,22 @@ class CuacAudioHandler extends BaseAudioHandler {
   }
 
   void _notifyInicioChanged() {
-    _childrenSubjects[_tabLive]?.add(<String, dynamic>{});
+    // Forzar refresco: o progreso de "Seguir escoitando" cambiou.
+    _tabLoadedAt.remove(_tabLive);
+    _notifyTabChanged(_tabLive);
   }
+
+  void _notifyTabChanged(String tab) {
+    // putIfAbsent: se a subscrición aínda non existe, o BehaviorSubject garda o
+    // valor e emíteo ao subscribirse, polo que non se perde o aviso.
+    _childrenSubjects
+        .putIfAbsent(tab, () => BehaviorSubject.seeded(<String, dynamic>{}))
+        .add(<String, dynamic>{});
+  }
+
+  /// Futuro do refresco en curso dunha pestaña (para tests e diagnóstico).
+  Future<void> pendingRefresh(String tab) =>
+      _tabRefreshing[tab] ?? Future<void>.value();
 
   @override
   Future<List<MediaItem>> getChildren(String parentMediaId,
@@ -230,6 +262,19 @@ class CuacAudioHandler extends BaseAudioHandler {
       FirebaseCrashlytics.instance
           .setCustomKey('aa_browse_parent', parentMediaId);
     } catch (_) {}
+    // Nunca deixar que unha pestaña colgue ou lance: Android Auto mostraría
+    // "non se pode cargar o contido". Ante fallo/timeout, devolvemos o mínimo.
+    try {
+      return await _childrenFor(parentMediaId)
+          .timeout(const Duration(seconds: 12));
+    } catch (e, st) {
+      _report(e, st, 'AA getChildren $parentMediaId');
+      if (parentMediaId == _tabLive) return _provisionalHome();
+      return [];
+    }
+  }
+
+  Future<List<MediaItem>> _childrenFor(String parentMediaId) async {
     switch (parentMediaId) {
       case AudioService.browsableRootId:
         return [
@@ -251,9 +296,9 @@ class CuacAudioHandler extends BaseAudioHandler {
           MediaItem(id: _tabPlaylist, title: 'Playlist', playable: false),
         ];
       case _tabLive:
-        return _homeChildren();
+        return _cascadeTab(_tabLive, _provisionalHome);
       case _tabRecent:
-        return _recentChildren();
+        return _cascadeTab(_tabRecent, _provisionalRecent);
       case _tabFavorites:
         return _favoriteChildren();
       case _tabPlaylist:
@@ -266,40 +311,132 @@ class CuacAudioHandler extends BaseAudioHandler {
     }
   }
 
-  Future<List<MediaItem>> _homeChildren() async {
-    Now? now;
-    try {
-      final result = await _repository.getLiveBroadcast();
-      if (result is Success) now = result.data;
-    } catch (e, st) {
-      _report(e, st, 'AA _homeChildren getLiveBroadcast');
-    }
-    _liveNow = now ?? Now.mock();
-    final items = <MediaItem>[
-      MediaItem(
-        id: 'live',
-        title: _liveNow!.name,
-        artist: 'CUAC FM 103.4',
-        artUri: _artUri(_liveNow!.logoUrl),
-        extras: _group('Directo'),
-      ),
-    ];
-    items.addAll(_continueChildren());
-    final discover = await _discoverPrograms();
-    for (final p in discover) {
-      _favoriteByRss[p.rssUrl] = p;
-      items.add(MediaItem(
-        id: 'fav|${p.rssUrl}',
-        title: p.name,
-        playable: false,
-        artUri: _artUri(p.logoUrl),
-        extras: _group('Descubre podcasts'),
-      ));
-    }
+  // ── Cascada: núcleo ───────────────────────────────────────────────────────
+
+  /// Responde ao instante: caché se existe, senón datos provisionais. Se os
+  /// datos non son frescos, lanza o refresco en segundo plano (sen esperalo).
+  List<MediaItem> _cascadeTab(
+      String tab, List<MediaItem> Function() provisional) {
+    final items = _tabCache[tab] ??= provisional();
+    final loadedAt = _tabLoadedAt[tab];
+    final fresh =
+        loadedAt != null && DateTime.now().difference(loadedAt) < _tabTtl;
+    if (!fresh) _refreshTab(tab);
     return items;
   }
 
+  /// Un único refresco en voo por pestaña. Nunca lanza.
+  Future<void> _refreshTab(String tab) {
+    return _tabRefreshing[tab] ??= _runRefresh(tab).whenComplete(() {
+      _tabRefreshing.remove(tab);
+    });
+  }
+
+  Future<void> _runRefresh(String tab) async {
+    try {
+      final ok = tab == _tabLive ? await _refreshHome() : await _refreshRecent();
+      // Só se marca como fresco se a fase 1 (a básica) saíu ben; se non,
+      // reintentarase na seguinte consulta.
+      if (ok) _tabLoadedAt[tab] = DateTime.now();
+    } catch (e, st) {
+      _report(e, st, 'AA refresh $tab');
+    }
+  }
+
+  /// Publica a lista da pestaña e avisa a Android Auto só se cambiou.
+  void _publish(String tab, List<MediaItem> items) {
+    final previous = _tabCache[tab];
+    _tabCache[tab] = items;
+    if (previous == null || !_sameItems(previous, items)) {
+      _notifyTabChanged(tab);
+    }
+  }
+
+  bool _sameItems(List<MediaItem> a, List<MediaItem> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i].id != b[i].id ||
+          a[i].title != b[i].title ||
+          a[i].artist != b[i].artist) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /// Ítem non reproducible para que a lista nunca se vexa baleira.
+  MediaItem _placeholder(String key, String title) => MediaItem(
+        id: '$_placeholderPrefix$key',
+        title: title,
+        artist: 'CUAC FM 103.4',
+        artUri: _artUri(''),
+        playable: true,
+      );
+
+  // ── Cascada: Inicio ───────────────────────────────────────────────────────
+
+  MediaItem _liveItem(Now now) => MediaItem(
+        id: 'live',
+        title: now.name,
+        artist: 'CUAC FM 103.4',
+        artUri: _artUri(now.logoUrl),
+        extras: _group('Directo'),
+      );
+
+  /// Fase 0 (sen rede): "Directo" mock + "Seguir escoitando" local.
+  List<MediaItem> _provisionalHome() {
+    _liveNow ??= Now.mock();
+    return [_liveItem(_liveNow!), ..._continueChildren(), ..._discoverItems];
+  }
+
+  /// Fase 1: programa en directo. Fase 2: "Descubre podcasts" (máis pesada).
+  Future<bool> _refreshHome() async {
+    var ok = false;
+    try {
+      final result =
+          await _repository.getLiveBroadcast().timeout(_phaseTimeout);
+      if (result is Success && result.data != null) {
+        _liveNow = result.data;
+        ok = true;
+      }
+    } catch (e, st) {
+      _report(e, st, 'AA _refreshHome getLiveBroadcast');
+    }
+    _liveNow ??= Now.mock();
+    _publish(_tabLive, _provisionalHome());
+
+    try {
+      final programs = await _discoverPrograms().timeout(_phaseTimeout);
+      if (programs.isNotEmpty) {
+        _discoverItems = programs.map((p) {
+          _favoriteByRss[p.rssUrl] = p;
+          return MediaItem(
+            id: 'fav|${p.rssUrl}',
+            title: p.name,
+            playable: false,
+            artUri: _artUri(p.logoUrl),
+            extras: _group('Descubre podcasts'),
+          );
+        }).toList();
+        _publish(_tabLive, _provisionalHome());
+      }
+    } catch (e, st) {
+      _report(e, st, 'AA _refreshHome discover');
+    }
+    return ok;
+  }
+
+  /// "Seguir escoitando": local (Hive). Nunca lanza: sen datos, lista baleira.
   List<MediaItem> _continueChildren() {
+    try {
+      return _buildContinueChildren();
+    } catch (e, st) {
+      _report(e, st, 'AA _continueChildren');
+      return [];
+    }
+  }
+
+  List<MediaItem> _buildContinueChildren() {
     EpisodeProgressLocalDataSourceContract? store;
     try {
       store =
@@ -336,42 +473,86 @@ class CuacAudioHandler extends BaseAudioHandler {
   }
 
 
-  Future<List<MediaItem>> _recentChildren() async {
+  // ── Cascada: Recentes ─────────────────────────────────────────────────────
+
+  /// Fase 0 (sen rede): o que haxa en memoria ou un aviso de carga.
+  List<MediaItem> _provisionalRecent() {
+    final items = [..._bulletinItems, ..._recentItems];
+    return items.isEmpty
+        ? [_placeholder('recent_loading', 'Cargando episodios recentes…')]
+        : items;
+  }
+
+  void _publishRecent({required bool loadFailed}) {
+    final items = [..._bulletinItems, ..._recentItems];
+    _publish(
+      _tabRecent,
+      items.isNotEmpty
+          ? items
+          : [
+              _placeholder(
+                  'recent_empty',
+                  loadFailed
+                      ? 'Non se puido cargar. Tenta de novo en breve.'
+                      : 'Sen episodios recentes por agora')
+            ],
+    );
+  }
+
+  /// Fase 1: horario (lixeiro). Fase 2: boletíns de Noticias (programas + RSS).
+  Future<bool> _refreshRecent() async {
     final formatter = DateFormat('dd/MM/yyyy');
     final nowDate = DateTime.now();
-    List<TimeTable> timetable = [];
+    var ok = false;
     try {
-      final result = await _repository.getTimetableData(
-          formatter.format(nowDate.subtract(const Duration(days: 7))),
-          formatter.format(nowDate));
+      final result = await _repository
+          .getTimetableData(
+              formatter.format(nowDate.subtract(const Duration(days: 7))),
+              formatter.format(nowDate))
+          .timeout(_phaseTimeout);
       if (result is Success) {
-        timetable = List<TimeTable>.from(result.data ?? []);
+        ok = true;
+        final timetable = List<TimeTable>.from(result.data ?? []);
+        final finished = timetable
+            .where((e) =>
+                e.type != 'S' &&
+                e.end.isBefore(nowDate) &&
+                e.rssUrl.isNotEmpty)
+            .toList()
+          ..sort((a, b) => b.start.compareTo(a.start));
+        final seen = <String>{};
+        final recent =
+            finished.where((e) => seen.add(e.name)).take(20).toList();
+        _recentByKey.clear();
+        _recentItems = recent.map((e) {
+          final key = 'recent|${e.rssUrl}|${e.start.millisecondsSinceEpoch}';
+          _recentByKey[key] = e;
+          return MediaItem(
+            id: key,
+            title: e.name,
+            artist: '${e.start.day} ${_monthsGl[e.start.month - 1]}',
+            artUri: _artUri(e.logoUrl),
+            extras: _group('Últimos episodios'),
+          );
+        }).toList();
       }
     } catch (e, st) {
-      _report(e, st, 'AA _recentChildren getTimetableData');
+      _report(e, st, 'AA _refreshRecent getTimetableData');
     }
-    final finished = timetable
-        .where((e) =>
-            e.type != 'S' && e.end.isBefore(nowDate) && e.rssUrl.isNotEmpty)
-        .toList()
-      ..sort((a, b) => b.start.compareTo(a.start));
-    final seen = <String>{};
-    final recent = finished.where((e) => seen.add(e.name)).take(20).toList();
-    _recentByKey.clear();
-    final recentItems = recent.map((e) {
-      final key = 'recent|${e.rssUrl}|${e.start.millisecondsSinceEpoch}';
-      _recentByKey[key] = e;
-      return MediaItem(
-        id: key,
-        title: e.name,
-        artist: '${e.start.day} ${_monthsGl[e.start.month - 1]}',
-        artUri: _artUri(e.logoUrl),
-        extras: _group('Últimos episodios'),
-      );
-    }).toList();
-    final items = await _noticiasBulletins();
-    items.addAll(recentItems);
-    return items;
+    _publishRecent(loadFailed: !ok);
+
+    // Fase 2 (opcional): se falla ou tarda, mantense o que xa había.
+    try {
+      final bulletins =
+          await _noticiasBulletins().timeout(_bulletinsTimeout);
+      if (bulletins.isNotEmpty) {
+        _bulletinItems = bulletins;
+        _publishRecent(loadFailed: !ok);
+      }
+    } catch (e, st) {
+      _report(e, st, 'AA _refreshRecent noticiasBulletins');
+    }
+    return ok;
   }
 
   Future<List<MediaItem>> _noticiasBulletins() async {
@@ -414,12 +595,18 @@ class CuacAudioHandler extends BaseAudioHandler {
             .cast<Program>());
       }
     }
+    // Logos frescos: só se usa a caché (sen esperar rede); quéntase en fondo.
     final logos = <String, String>{};
-    for (final p in await _allPrograms()) {
+    for (final p in _allProgramsCache) {
       if (p.rssUrl.isNotEmpty && p.logoUrl.isNotEmpty) logos[p.rssUrl] = p.logoUrl;
     }
+    _warmPrograms(_tabFavorites);
     _favoriteByRss.clear();
-    return favorites.where((p) => p.rssUrl.isNotEmpty).map((p) {
+    final valid = favorites.where((p) => p.rssUrl.isNotEmpty).toList();
+    if (valid.isEmpty) {
+      return [_placeholder('favorites_empty', 'Aínda non tes favoritos')];
+    }
+    return valid.map((p) {
       final freshLogo = logos[p.rssUrl];
       if (freshLogo != null && freshLogo.isNotEmpty) p.logoUrl = freshLogo;
       _favoriteByRss[p.rssUrl] = p;
@@ -448,11 +635,14 @@ class CuacAudioHandler extends BaseAudioHandler {
 
   Future<List<MediaItem>> _playlistChildren() async {
     await _loadPlaylistItems();
-    if (_playlistItems.isEmpty) return [];
+    if (_playlistItems.isEmpty) {
+      return [_placeholder('playlist_empty', 'A túa playlist está baleira')];
+    }
     final logosByName = <String, String>{};
-    for (final p in await _allPrograms()) {
+    for (final p in _allProgramsCache) {
       if (p.name.isNotEmpty && p.logoUrl.isNotEmpty) logosByName[p.name] = p.logoUrl;
     }
+    _warmPrograms(_tabPlaylist);
     return [
       MediaItem(
         id: 'pl_all',
@@ -675,6 +865,31 @@ class CuacAudioHandler extends BaseAudioHandler {
       _report(e, st, 'AA _allPrograms getAllPodcasts');
     }
     return _allProgramsCache;
+  }
+
+  /// Quenta a caché de programas en segundo plano. Se estaba baleira, avisa ás
+  /// pestañas que a pediron para que repinten con logos reais.
+  void _warmPrograms(String tab) {
+    final cacheValid = _allProgramsCache.isNotEmpty &&
+        _allProgramsCacheTime != null &&
+        DateTime.now().difference(_allProgramsCacheTime!) < _allProgramsCacheTtl;
+    if (cacheValid) return;
+    final hadCache = _allProgramsCache.isNotEmpty;
+    if (!hadCache) _tabsWaitingForPrograms.add(tab);
+    _programsWarm ??= () async {
+      try {
+        await _allPrograms().timeout(_phaseTimeout);
+      } catch (e, st) {
+        _report(e, st, 'AA _warmPrograms');
+      } finally {
+        _programsWarm = null;
+      }
+      final waiting = _tabsWaitingForPrograms.toList();
+      _tabsWaitingForPrograms.clear();
+      if (!hadCache && _allProgramsCache.isNotEmpty) {
+        waiting.forEach(_notifyTabChanged);
+      }
+    }();
   }
 
   String _normalize(String input) {

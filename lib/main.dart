@@ -79,14 +79,31 @@ void main() async {
   await audioSession.configure(const AudioSessionConfiguration.music());
 
   FirebaseMessaging.onBackgroundMessage(_firebaseMessagingBackgroundHandler);
-  await FirebaseMessaging.instance.requestPermission();
-  await Injector.appInstance.get<AlertsRepositoryContract>().migratePending();
-  Injector.appInstance.get<AlertsRepositoryContract>().cleanOldAlerts();
+  // Sen Activity (arranque en segundo plano desde Android Auto) estas chamadas
+  // poden lanzar: non deben abortar main().
+  try {
+    await FirebaseMessaging.instance.requestPermission();
+  } catch (e, st) {
+    FirebaseCrashlytics.instance.recordError(e, st,
+        reason: 'startup requestPermission', fatal: false);
+  }
+  try {
+    await Injector.appInstance.get<AlertsRepositoryContract>().migratePending();
+    Injector.appInstance.get<AlertsRepositoryContract>().cleanOldAlerts();
+  } catch (e, st) {
+    FirebaseCrashlytics.instance.recordError(e, st,
+        reason: 'startup alerts migrate', fatal: false);
+  }
 
   // Notificación cando a app estaba pechada
-  final initialMessage = await FirebaseMessaging.instance.getInitialMessage();
-  if (initialMessage != null) {
-    _handleNotificationTap(initialMessage);
+  try {
+    final initialMessage = await FirebaseMessaging.instance.getInitialMessage();
+    if (initialMessage != null) {
+      _handleNotificationTap(initialMessage);
+    }
+  } catch (e, st) {
+    FirebaseCrashlytics.instance.recordError(e, st,
+        reason: 'startup getInitialMessage', fatal: false);
   }
 
   // Notificación en primeiro plano — gardar no historial
