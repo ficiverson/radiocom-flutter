@@ -171,6 +171,12 @@ void main() {
     repo = _FakeRepo();
     favorites = MockFavoritesRepository();
     playlist = MockPlaylistRepository();
+    // Estes mocks só definen returnValue: sen stub explícito lanzan
+    // MissingStubError. Datos por defecto; cada test pode sobrescribilos.
+    when(favorites.getFavorites())
+        .thenReturn(MockFavoritesRepository.favorites());
+    when(playlist.getRawItems())
+        .thenReturn(MockPlaylistRepository.playlistItems());
     Injector.appInstance.registerDependency<CuacRepositoryContract>(() => repo,
         override: true);
     Injector.appInstance.registerDependency<FavoritesRepositoryContract>(
